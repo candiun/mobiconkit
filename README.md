@@ -252,7 +252,7 @@ workspace.blood       workspace of the library and CLI
 core/                 library package (mobiconkit)
 cli/                  CLI package (mobiconkit_cli)
 fixtures/             sample projects for smoke checks
-site/                 GitHub Pages documentation
+docs/                 GitHub Pages documentation
 ```
 
 ## License
