@@ -1,0 +1,23 @@
+/// Android color formats as CSS colors.
+namespace mobiconkit
+
+/// Android writes #AARRGGBB (or #ARGB); CSS and SVG read #RRGGBBAA.
+pub fn android_color(raw: str) -> Option<str> {
+    let value = raw.trim().clone()
+    if !value.starts_with("#") { return .None }
+    let hex = value[1..value.len()].clone()
+    let i: u64 = 0
+    while i < hex.len() {
+        let b = hex.byte(i)
+        if !std.text.is_ascii_hexdigit(b) { return .None }
+        i += 1
+    }
+    let lower = std.text.ascii_lower_str(hex)
+    match lower.len() {
+        3 => .Some("#${lower[0..1]}${lower[0..1]}${lower[1..2]}${lower[1..2]}${lower[2..3]}${lower[2..3]}ff"),
+        4 => .Some("#${lower[1..2]}${lower[1..2]}${lower[2..3]}${lower[2..3]}${lower[3..4]}${lower[3..4]}${lower[0..1]}${lower[0..1]}"),
+        6 => .Some("#${lower}"),
+        8 => .Some("#${lower[2..8]}${lower[0..2]}"),
+        _ => .None,
+    }
+}

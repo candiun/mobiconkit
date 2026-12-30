@@ -1,0 +1,703 @@
+/// Android launcher icon extraction from Gradle project sources.
+/// Resolves AndroidManifest.xml, res/ values, density buckets, adaptive icons and
+/// vector drawables without running Gradle or aapt.
+namespace mobiconkit
+
+pub struct AndroidProject {
+    pub root: str
+    pub variant: str
+    /// Module prefix ending in "/", including any leading "android/" folder. Empty when the root is the module.
+    pub module: str
+    pub files: Files
+}
+
+priv struct Lookup {
+    root: str
+    paths: Vec<str>
+    module: str
+    sets: Vec<str>
+    colors: Vec<(str, str)>
+}
+
+/// Opens an Android project and finds the app module, variant and file list.
+/// `module` is a Gradle module name such as "app" or "feature/login"; None picks the
+/// first module whose build.gradle uses com.android.application.
+pub fn AndroidProject.open(root: str, variant: str, module: Option<str>) -> AndroidProject needs { std.sys.Fs } fails { Error } {
+    let files = Files.open(root)?
+    let root_owned = files.root.clone()
+    let prefix = android_prefix(files)
+    let selected = match module {
+        .Some(name) => normalize_module(name),
+        .None => discover_module(files, prefix),
+    }
+    let module_prefix = if selected.is_empty() { prefix.clone() } else { "${prefix}${selected}/" }
+    AndroidProject {
+        root: root_owned,
+        variant: variant.clone(),
+        module: module_prefix,
+        files,
+    }
+}
+
+/// Lists icon candidates in the same order Android launchers prefer them.
+pub fn AndroidProject.icons(project: AndroidProject) -> Vec<IconCandidate> needs { std.sys.Fs } {
+    let all = source_sets(project.variant)
+    let sets = sets_with_files(project.files.paths, project.module, all)
+    let colors = load_colors(project.files, project.module, sets)
+    let lookup = Lookup {
+        root: project.root.clone(),
+        paths: project.files.paths.clone(),
+        module: project.module.clone(),
+        sets,
+        colors,
+    }
+    icons_for(lookup)
+}
+
+pub fn android_icons(root: str, variant: str, module: Option<str>) -> Vec<IconCandidate> needs { std.sys.Fs } fails { Error } {
+    let project = AndroidProject.open(root, variant, module)?
+    project.icons()
+}
+
+priv fn normalize_module(name: str) -> str {
+    let out = name.trim().clone()
+    if out.starts_with(":") {
+        out = out[1..out.len()].clone()
+    }
+    out = out.replace(":", "/")
+    while out.ends_with("/") {
+        out = out[0..out.len() - 1].clone()
+    }
+    out
+}
+
+priv fn android_prefix(files: Files) -> str {
+    if files.has("android/gradlew") { return "android/" }
+    for path in files.paths {
+        if path.starts_with("android/settings.gradle") { return "android/" }
+    }
+    ""
+}
+
+priv fn discover_module(files: Files, prefix: str) -> str needs { std.sys.Fs } {
+    let dirs: Vec<str> = []
+    for path in files.paths {
+        if path.ends_with("/build.gradle") || path.ends_with("/build.gradle.kts") {
+            let dir = stem_trailing_slash(dir_of(path))
+            push_unique(mut dirs, dir)
+        }
+    }
+    let apps: Vec<str> = []
+    let checked: u64 = 0
+    for dir in dirs {
+        if checked >= 32 { break }
+        checked += 1
+        let groovy = files.text("${dir}/build.gradle") ?? ""
+        let kts = files.text("${dir}/build.gradle.kts") ?? ""
+        if groovy.contains("com.android.application") || kts.contains("com.android.application") {
+            apps.push(dir.clone())
+        }
+    }
+    let preferred = "${prefix}app"
+    for dir in apps {
+        if dir == preferred || dir == "app" {
+            return strip_prefix_owned(dir, prefix)
+        }
+    }
+    if apps.len() > 0 {
+        let first = apps[0]
+        return strip_prefix_owned(first, prefix)
+    }
+    if files.has("${prefix}src/main/AndroidManifest.xml") { return "" }
+    "app"
+}
+
+priv fn stem_trailing_slash(path: str) -> str {
+    if path.ends_with("/") { path[0..path.len() - 1].clone() } else { path.clone() }
+}
+
+priv fn strip_prefix_owned(value: str, prefix: str) -> str {
+    if prefix.is_empty() { return value.clone() }
+    if value.starts_with(prefix) { value[prefix.len()..value.len()].clone() } else { value.clone() }
+}
+
+/// "freeRelease" -> ["freeRelease", "free", "release", "main"].
+pub fn source_sets(variant: str) -> Vec<str> {
+    let out: Vec<str> = []
+    push_unique(mut out, variant)
+    let lower = std.text.ascii_lower_str(variant)
+    if lower.ends_with("debug") && lower.len() > 5 {
+        push_unique(mut out, variant[0..variant.len() - 5].trim().clone())
+        push_unique(mut out, "debug")
+    }
+    if lower.ends_with("release") && lower.len() > 7 {
+        push_unique(mut out, variant[0..variant.len() - 7].trim().clone())
+        push_unique(mut out, "release")
+    }
+    push_unique(mut out, "main")
+    out
+}
+
+priv fn sets_with_files(paths: Vec<str>, module: str, sets: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for set in sets {
+        let prefix = "${module}src/${set}/"
+        let found = false
+        for path in paths {
+            if path.starts_with(prefix) { found = true }
+        }
+        if found { out.push(set.clone()) }
+    }
+    out
+}
+
+priv fn density(dir_name: str) -> i64 {
+    let at = std.text.rfind(dir_name, "-") catch { NotFound => return 0 }
+    let tail = dir_name[at + 1..dir_name.len()].clone()
+    let suffix = std.text.ascii_lower_str(tail)
+    match suffix {
+        "xxxhdpi" => 6,
+        "xxhdpi" => 5,
+        "xhdpi" => 4,
+        "hdpi" => 3,
+        "mdpi" => 2,
+        "ldpi" => 1,
+        _ => 0,
+    }
+}
+
+priv fn res_dirs(paths: Vec<str>, module: str, set: str, kind: str) -> Vec<str> {
+    let base = "${module}src/${set}/res/"
+    let dirs: Vec<str> = []
+    for path in paths {
+        if !path.starts_with(base) { continue }
+        let rest = path[base.len()..path.len()]
+        let at = std.text.find(rest, "/") catch { NotFound => continue }
+        let dir_name = rest[0..at].clone()
+        if dir_name == kind || dir_name.starts_with("${kind}-") {
+            push_unique(mut dirs, "${base}${dir_name}")
+        }
+    }
+    let used: Vec<bool> = Vec.filled(dirs.len(), false)
+    let ordered: Vec<str> = []
+    while ordered.len() < dirs.len() {
+        let best: u64 = 0
+        let best_score: i64 = -1
+        let i: u64 = 0
+        while i < dirs.len() {
+            if !used[i] {
+                let score = density(leaf(dirs[i]))
+                if score > best_score {
+                    best = i
+                    best_score = score
+                }
+            }
+            i += 1
+        }
+        used[best] = true
+        ordered.push(dirs[best].clone())
+    }
+    ordered
+}
+
+priv fn find_file(paths: Vec<str>, module: str, sets: Vec<str>, kind: str, name: str, exts: [str]) -> Option<str> {
+    let prefix = "${name}."
+    for set in sets {
+        let dirs = res_dirs(paths, module, set, kind)
+        for dir in dirs {
+            let dir_prefix = "${dir}/"
+            for path in paths {
+                if !path.starts_with(dir_prefix) { continue }
+                let leaf_view = path[dir_prefix.len()..path.len()]
+                if !leaf_view.starts_with(prefix) { continue }
+                let ext_raw = path[dir_prefix.len() + prefix.len()..path.len()].clone()
+                let ext = std.text.ascii_lower_str(ext_raw)
+                for want in exts {
+                    if ext == want { return .Some(path.clone()) }
+                }
+            }
+        }
+    }
+    .None
+}
+
+pub struct ResourceRef {
+    pub kind: str
+    pub name: str
+}
+
+/// Parses "@mipmap/name", "@drawable/name". Other references return None.
+pub fn resource_ref(raw: str) -> Option<ResourceRef> {
+    let value = raw.trim().clone()
+    if value.starts_with("@mipmap/") {
+        return .Some(ResourceRef { kind: "mipmap", name: value[8..value.len()].clone() })
+    }
+    if value.starts_with("@drawable/") {
+        return .Some(ResourceRef { kind: "drawable", name: value[10..value.len()].clone() })
+    }
+    .None
+}
+
+/// Reads android:icon and android:roundIcon from the application element.
+pub fn manifest_icon_refs(text: str) -> Vec<str> {
+    let refs: Vec<str> = []
+    let .Some(tags) = scan(text) else { return refs }
+    for tag in tags {
+        if (tag.kind is .Start || tag.kind is .Empty) && tag.name == "application" {
+            for key in ["icon", "roundIcon"] {
+                if attr(tag, key) is .Some(value) { push_unique(mut refs, value) }
+            }
+            if !refs.is_empty() { break }
+        }
+    }
+    refs
+}
+
+pub fn parse_colors(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let .Some(tags) = scan(text) else { return out }
+    let i: u64 = 0
+    while i < tags.len() {
+        if tags[i].kind is .Start && tags[i].name == "color" {
+            if attr(tags[i], "name") is .Some(name) {
+                let j = i + 1
+                while j < tags.len() {
+                    if tags[j].kind is .Text {
+                        out.push((name.clone(), tags[j].text.clone()))
+                        break
+                    }
+                    if tags[j].kind is .End && tags[j].name == "color" { break }
+                    j += 1
+                }
+            }
+        }
+        i += 1
+    }
+    out
+}
+
+/// Reads background/foreground references from an <adaptive-icon> file.
+pub fn adaptive_refs(text: str) -> Option<(str, str)> {
+    let .Some(tags) = scan(text) else { return .None }
+    let background: Option<str> = .None
+    let foreground: Option<str> = .None
+    let inside: i64 = 0
+    for tag in tags {
+        if tag.kind is .End {
+            if tag.name == "background" || tag.name == "foreground" { inside = 0 }
+            continue
+        }
+        if tag.kind is .Text { continue }
+        if tag.name == "background" || tag.name == "foreground" {
+            let target: i64 = if tag.name == "background" { 1 } else { 2 }
+            if attr(tag, "drawable") is .Some(v) {
+                if target == 1 { background = .Some(v) } else { foreground = .Some(v) }
+                inside = 0
+            } else {
+                inside = if tag.kind is .Empty { 0 } else { target }
+            }
+            continue
+        }
+        let value: Option<str> = .None
+        if attr(tag, "drawable") is .Some(v) { value = .Some(v) }
+        else if attr(tag, "src") is .Some(v) { value = .Some(v) }
+        else if attr(tag, "color") is .Some(v) { value = .Some(v) }
+        if value is .Some(found) {
+            if inside == 1 && background is .None { background = .Some(found) }
+            else if inside == 2 && foreground is .None { foreground = .Some(found) }
+        }
+    }
+    match (background, foreground) {
+        (.Some(bg), .Some(fg)) => .Some((bg, fg)),
+        _ => .None,
+    }
+}
+
+priv fn color_value(lookup: Lookup, raw: str) -> Option<str> {
+    let value = raw.trim().clone()
+    if android_color(value) is .Some(css) { return .Some(css) }
+    if value.starts_with("@android:color/") {
+        let tail = value[15..value.len()].clone()
+        let system = std.text.ascii_lower_str(tail)
+        if system == "white" { return .Some("#ffffffff") }
+        if system == "black" { return .Some("#000000ff") }
+        if system == "transparent" { return .Some("#00000000") }
+        return .None
+    }
+    if value.starts_with("@color/") {
+        let name = value[7..value.len()].clone()
+        for pair in lookup.colors {
+            if pair.0 == name { return color_value(lookup, pair.1) }
+        }
+    }
+    .None
+}
+
+priv fn parse_length(raw: str) -> Option<f64> {
+    let s = raw.trim().clone()
+    let number = if s.ends_with("dp") { s[0..s.len() - 2].trim().clone() } else { s }
+    if number.is_empty() { return .None }
+    let value = std.num.parse_f64(number) catch { std.Malformed { .. } => return .None }
+    .Some(value)
+}
+
+priv fn num_attr(tag: Tag, name: str, fallback: f64) -> f64 {
+    if attr(tag, name) is .Some(raw) {
+        if parse_length(raw) is .Some(value) { return value }
+    }
+    fallback
+}
+
+priv fn opt_num_attr(tag: Tag, name: str) -> Option<f64> {
+    if attr(tag, name) is .Some(raw) {
+        if parse_length(raw) is .Some(value) { return .Some(value) }
+    }
+    .None
+}
+
+priv fn append_part(mut out: str, part: str) {
+    if !out.is_empty() { out.push(" ") }
+    out.push(part)
+}
+
+priv fn group_transform(tag: Tag) -> str {
+    let scale_x = num_attr(tag, "scaleX", 1.0)
+    let scale_y = num_attr(tag, "scaleY", 1.0)
+    let rotation = num_attr(tag, "rotation", 0.0)
+    let translate_x = num_attr(tag, "translateX", 0.0)
+    let translate_y = num_attr(tag, "translateY", 0.0)
+    let pivot_x = num_attr(tag, "pivotX", 0.0)
+    let pivot_y = num_attr(tag, "pivotY", 0.0)
+    let out = ""
+    let move_x = translate_x + pivot_x
+    let move_y = translate_y + pivot_y
+    if move_x != 0.0 || move_y != 0.0 { append_part(mut out, "translate(${move_x} ${move_y})") }
+    if rotation != 0.0 { append_part(mut out, "rotate(${rotation})") }
+    if scale_x != 1.0 || scale_y != 1.0 { append_part(mut out, "scale(${scale_x} ${scale_y})") }
+    if pivot_x != 0.0 || pivot_y != 0.0 { append_part(mut out, "translate(${-pivot_x} ${-pivot_y})") }
+    out
+}
+
+priv fn has_tag(tags: Vec<Tag>, name: str) -> bool {
+    for tag in tags {
+        if tag.name == name && tag.kind != .End { return true }
+    }
+    false
+}
+
+priv fn first_attr_named(tags: Vec<Tag>, element: str, name: str) -> Option<str> {
+    for tag in tags {
+        if (tag.kind is .Start || tag.kind is .Empty) && tag.name == element {
+            if attr(tag, name) is .Some(value) { return .Some(value) }
+        }
+    }
+    .None
+}
+
+priv fn path_paint(lookup: Lookup, tags: Vec<Tag>, path_index: u64, from: u64, to: u64, property: str) -> Option<Paint> {
+    if attr(tags[path_index], property) is .Some(raw) {
+        if color_value(lookup, raw) is .Some(css) { return .Some(Paint.Color { css }) }
+    }
+    let want = "android:${property}"
+    let i = from
+    while i < to {
+        if tags[i].kind != .End && tags[i].name == "attr" {
+            if attr(tags[i], "name") is .Some(name) {
+                if name == want {
+                    let end = i + 1
+                    let found_end = false
+                    let j = end
+                    while j < to {
+                        if tags[j].kind is .End && tags[j].name == "attr" { found_end = true; break }
+                        j += 1
+                    }
+                    let block_end = if found_end { j } else { to }
+                    return gradient_in(lookup, tags, end, block_end)
+                }
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn gradient_in(lookup: Lookup, tags: Vec<Tag>, from: u64, to: u64) -> Option<Paint> {
+    let g = from
+    while g < to {
+        if tags[g].kind != .End && tags[g].name == "gradient" {
+            let g_end = to
+            let j = g + 1
+            while j < to {
+                if tags[j].kind is .End && tags[j].name == "gradient" { g_end = j; break }
+                j += 1
+            }
+            let stops: Vec<GradientStop> = []
+            let k = g + 1
+            let count: u64 = 0
+            while k < g_end && count < 32 {
+                if tags[k].kind != .End && tags[k].name == "item" {
+                    let color: Option<str> = if attr(tags[k], "color") is .Some(raw) { color_value(lookup, raw) } else { .None }
+                    let offset = num_attr(tags[k], "offset", 0.0)
+                    if color is .Some(css) {
+                        stops.push(GradientStop { offset, color: css })
+                        count += 1
+                    }
+                }
+                k += 1
+            }
+            if stops.is_empty() { return .None }
+            let kind = if attr(tags[g], "type") is .Some(t) { t } else { "linear" }
+            if kind == "radial" {
+                let cx = opt_num_attr(tags[g], "centerX")
+                let cy = opt_num_attr(tags[g], "centerY")
+                let radius = opt_num_attr(tags[g], "gradientRadius")
+                if cx is .Some(x) {
+                    if cy is .Some(y) {
+                        if radius is .Some(r) {
+                            if r > 0.0 { return .Some(Paint.Radial { cx: x, cy: y, radius: r, stops }) }
+                        }
+                    }
+                }
+                return .None
+            }
+            if kind != "linear" { return .None }
+            let x1 = opt_num_attr(tags[g], "startX")
+            let y1 = opt_num_attr(tags[g], "startY")
+            let x2 = opt_num_attr(tags[g], "endX")
+            let y2 = opt_num_attr(tags[g], "endY")
+            if x1 is .Some(a) {
+                if y1 is .Some(b) {
+                    if x2 is .Some(c) {
+                        if y2 is .Some(d) {
+                            return .Some(Paint.Linear { x1: a, y1: b, x2: c, y2: d, stops })
+                        }
+                    }
+                }
+            }
+            return .None
+        }
+        g += 1
+    }
+    .None
+}
+
+priv fn parse_vector(lookup: Lookup, text: str) -> Option<Vector> {
+    let .Some(tags) = scan(text) else { return .None }
+    let is_vector = false
+    let raw_width: Option<str> = .None
+    let raw_height: Option<str> = .None
+    for tag in tags {
+        if (tag.kind is .Start || tag.kind is .Empty) && tag.name == "vector" {
+            is_vector = true
+            raw_width = attr(tag, "viewportWidth")
+            if raw_width is .None { raw_width = attr(tag, "width") }
+            raw_height = attr(tag, "viewportHeight")
+            if raw_height is .None { raw_height = attr(tag, "height") }
+            break
+        }
+    }
+    if !is_vector { return .None }
+    let width = match raw_width {
+        .Some(raw) => parse_length(raw) ?? 24.0,
+        .None => 24.0,
+    }
+    let height = match raw_height {
+        .Some(raw) => parse_length(raw) ?? 24.0,
+        .None => 24.0,
+    }
+    if !(width > 0.0 && width <= 8192.0 && height > 0.0 && height <= 8192.0) { return .None }
+    let paths: Vec<VectorPath> = []
+    let groups: Vec<str> = []
+    let i: u64 = 0
+    while i < tags.len() {
+        let tag_kind = tags[i].kind
+        let tag_name = tags[i].name.clone()
+        if tag_name == "group" {
+            if tag_kind is .End {
+                if !groups.is_empty() {
+                    groups = groups.slice(0, groups.len() - 1)
+                }
+            } else if tag_kind is .Start {
+                groups.push(group_transform(tags[i]))
+            }
+            i += 1
+            continue
+        }
+        if tag_name == "path" {
+            let inner_start = i + 1
+            let inner_end = inner_start
+            let has_end = false
+            if tag_kind is .Start {
+                let j = inner_start
+                while j < tags.len() {
+                    if tags[j].kind is .End && tags[j].name == "path" {
+                        inner_end = j
+                        has_end = true
+                        break
+                    }
+                    j += 1
+                }
+            }
+            if attr(tags[i], "pathData") is .Some(d) {
+                let fill = path_paint(lookup, tags, i, inner_start, inner_end, "fillColor")
+                let stroke = path_paint(lookup, tags, i, inner_start, inner_end, "strokeColor")
+                let stroke_width = opt_num_attr(tags[i], "strokeWidth")
+                if stroke_width is .Some(w) {
+                    if !(w > 0.0) { stroke = .None }
+                }
+                if fill is .Some(_) || stroke is .Some(_) {
+                    let fill_alpha = opt_num_attr(tags[i], "fillAlpha")
+                    let stroke_alpha = opt_num_attr(tags[i], "strokeAlpha")
+                    let cap_opt = attr(tags[i], "strokeLineCap")
+                    let join_opt = attr(tags[i], "strokeLineJoin")
+                    let cap: Option<str> = if cap_opt is .Some(v) {
+                        if v == "butt" || v == "round" || v == "square" { .Some(v) } else { .None }
+                    } else { .None }
+                    let join: Option<str> = if join_opt is .Some(v) {
+                        if v == "miter" || v == "round" || v == "bevel" { .Some(v) } else { .None }
+                    } else { .None }
+                    let fill_rule: Option<str> = if attr(tags[i], "fillType") is .Some(rule) {
+                        if rule == "evenOdd" || rule == "evenodd" { .Some("evenodd") }
+                        else if rule == "nonZero" || rule == "nonzero" { .Some("nonzero") }
+                        else { .None }
+                    } else { .None }
+                    let transform = ""
+                    for group in groups {
+                        if !group.is_empty() { append_part(mut transform, group) }
+                    }
+                    let transform_opt: Option<str> = if transform.is_empty() { .None } else { .Some(transform) }
+                    paths.push(VectorPath {
+                        d,
+                        fill,
+                        stroke,
+                        stroke_width,
+                        stroke_line_cap: cap,
+                        stroke_line_join: join,
+                        fill_alpha,
+                        stroke_alpha,
+                        fill_rule,
+                        transform: transform_opt,
+                    })
+                }
+            }
+            i = if has_end { inner_end + 1 } else { i + 1 }
+            continue
+        }
+        i += 1
+    }
+    if paths.len() > 256 { return .None }
+    if paths.is_empty() { return .None }
+    .Some(Vector { width, height, paths })
+}
+
+priv fn text_of(lookup: Lookup, rel: str) -> Option<str> needs { std.sys.Fs } {
+    let full = if lookup.root.is_empty() || lookup.root == "." { rel.clone() } else { "${lookup.root}/$rel" }
+    let text = std.sys.Fs.read_text(full) catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => return .None,
+    }
+    .Some(text)
+}
+
+priv fn resolve_layer(lookup: Lookup, value: str, depth: i64) -> Option<Layer> needs { std.sys.Fs } {
+    if depth > 3 { return .None }
+    if color_value(lookup, value) is .Some(css) { return .Some(Layer.Color { css }) }
+    let .Some(reference) = resource_ref(value) else { return .None }
+    if find_file(lookup.paths, lookup.module, lookup.sets, reference.kind, reference.name, ["png", "webp", "jpg", "jpeg"]) is .Some(path) {
+        return .Some(Layer.Raster { path })
+    }
+    let .Some(xml_path) = find_file(lookup.paths, lookup.module, lookup.sets, reference.kind, reference.name, ["xml"]) else { return .None }
+    let .Some(text) = text_of(lookup, xml_path) else { return .None }
+    resolve_layer_xml(lookup, text, depth)
+}
+
+priv fn resolve_layer_xml(lookup: Lookup, text: str, depth: i64) -> Option<Layer> needs { std.sys.Fs } {
+    if parse_vector(lookup, text) is .Some(vector) { return .Some(Layer.Vector { vector }) }
+    let .Some(tags) = scan(text) else { return .None }
+    if has_tag(tags, "bitmap") {
+        if first_attr_named(tags, "bitmap", "src") is .Some(src) { return resolve_layer(lookup, src, depth + 1) }
+    }
+    if has_tag(tags, "inset") {
+        let source: Option<str> = .None
+        if first_attr_named(tags, "inset", "drawable") is .Some(v) { source = .Some(v) }
+        else if first_attr_named(tags, "inset", "src") is .Some(v) { source = .Some(v) }
+        if source is .Some(src) { return resolve_layer(lookup, src, depth + 1) }
+    }
+    if has_tag(tags, "shape") {
+        if first_attr_named(tags, "solid", "color") is .Some(raw) { return resolve_layer(lookup, raw, depth + 1) }
+    }
+    .None
+}
+
+priv fn load_colors(files: Files, module: str, sets: Vec<str>) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let out: Vec<(str, str)> = []
+    for set in sets {
+        let base = "${module}src/${set}/res/values"
+        for path in files.paths {
+            if path.starts_with(base) && path.ends_with(".xml") {
+                if files.text(path) is .Some(text) {
+                    let found = parse_colors(text)
+                    for pair in found { out.push((pair.0.clone(), pair.1.clone())) }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn manifest_refs(lookup: Lookup) -> Vec<str> needs { std.sys.Fs } {
+    let refs: Vec<str> = []
+    for set in lookup.sets {
+        let rel = "${lookup.module}src/${set}/AndroidManifest.xml"
+        if text_of(lookup, rel) is .Some(text) {
+            let found = manifest_icon_refs(text)
+            for reference in found { push_unique(mut refs, reference) }
+            if !refs.is_empty() { break }
+        }
+    }
+    if refs.is_empty() { refs.push("@mipmap/ic_launcher") }
+    refs
+}
+
+priv fn add_candidate(mut candidates: Vec<IconCandidate>, mut keys: Vec<str>, candidate: IconCandidate) {
+    let key = candidate_json(candidate)
+    if !keys.contains(key) {
+        keys.push(key)
+        candidates.push(candidate.clone())
+    }
+}
+
+priv fn resolve_reference(lookup: Lookup, reference: str, mut candidates: Vec<IconCandidate>, mut keys: Vec<str>) needs { std.sys.Fs } {
+    let .Some(parsed) = resource_ref(reference) else { return }
+    if find_file(lookup.paths, lookup.module, lookup.sets, parsed.kind, parsed.name, ["xml"]) is .Some(path) {
+        if text_of(lookup, path) is .Some(text) {
+            if adaptive_refs(text) is .Some(pair) {
+                let background = resolve_layer(lookup, pair.0, 0)
+                let foreground = resolve_layer(lookup, pair.1, 0)
+                if background is .Some(bg) {
+                    if foreground is .Some(fg) {
+                        add_candidate(mut candidates, mut keys, IconCandidate.Adaptive { background: bg, foreground: fg })
+                    }
+                }
+            }
+        }
+    }
+    if find_file(lookup.paths, lookup.module, lookup.sets, parsed.kind, parsed.name, ["png", "webp", "jpg", "jpeg"]) is .Some(path) {
+        add_candidate(mut candidates, mut keys, IconCandidate.Raster { path })
+    }
+}
+
+priv fn icons_for(lookup: Lookup) -> Vec<IconCandidate> needs { std.sys.Fs } {
+    let candidates: Vec<IconCandidate> = []
+    let keys: Vec<str> = []
+    let refs = manifest_refs(lookup)
+    for reference in refs {
+        resolve_reference(lookup, reference, mut candidates, mut keys)
+    }
+    if candidates.is_empty() {
+        for reference in ["@mipmap/ic_launcher", "@drawable/ic_launcher"] {
+            resolve_reference(lookup, reference, mut candidates, mut keys)
+        }
+    }
+    if candidates.len() > 8 { return candidates.slice(0, 8) }
+    candidates
+}

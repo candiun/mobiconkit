@@ -1,0 +1,7 @@
+# Built CLI binary
+/mobiconkit
+
+# Editor and OS files
+.DS_Store
+*.swp
+*.swo

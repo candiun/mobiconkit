@@ -1,0 +1,107 @@
+/// JSON for icon candidates, matching the `IconCandidate` shape used by FruitFeast:
+/// a raster path string, or `{background, foreground}` where each layer is a CSS
+/// color string, a raster path string, or `{width, height, paths}`.
+namespace mobiconkit
+
+priv fn json_text(value: str) -> str {
+    std.json.encode(value)
+}
+
+priv fn stops_json(stops: Vec<GradientStop>) -> str {
+    let out = "["
+    let first = true
+    for stop in stops {
+        if !first { out.push(",") }
+        out.push("{\"offset\":${std.json.encode(stop.offset)},\"color\":${json_text(stop.color)}}")
+        first = false
+    }
+    out.push("]")
+    out
+}
+
+pub fn paint_json(paint: Paint) -> str {
+    match paint {
+        .Color { css } => json_text(css),
+        .Linear { x1, y1, x2, y2, stops } => {
+            let out = "{\"type\":\"linear\""
+            out.push(",\"x1\":${std.json.encode(x1)},\"y1\":${std.json.encode(y1)}")
+            out.push(",\"x2\":${std.json.encode(x2)},\"y2\":${std.json.encode(y2)}")
+            out.push(",\"stops\":${stops_json(stops)}}")
+            out
+        },
+        .Radial { cx, cy, radius, stops } => {
+            let out = "{\"type\":\"radial\""
+            out.push(",\"cx\":${std.json.encode(cx)},\"cy\":${std.json.encode(cy)}")
+            out.push(",\"radius\":${std.json.encode(radius)}")
+            out.push(",\"stops\":${stops_json(stops)}}")
+            out
+        },
+    }
+}
+
+priv fn path_json(path: VectorPath) -> str {
+    let out = "{\"d\":${json_text(path.d)}"
+    if path.fill is .Some(v) { out.push(",\"fill\":${paint_json(v)}") }
+    if path.stroke is .Some(v) { out.push(",\"stroke\":${paint_json(v)}") }
+    if path.stroke_width is .Some(v) { out.push(",\"strokeWidth\":${std.json.encode(v)}") }
+    if path.stroke_line_cap is .Some(v) { out.push(",\"strokeLineCap\":${json_text(v)}") }
+    if path.stroke_line_join is .Some(v) { out.push(",\"strokeLineJoin\":${json_text(v)}") }
+    if path.fill_alpha is .Some(v) { out.push(",\"fillAlpha\":${std.json.encode(v)}") }
+    if path.stroke_alpha is .Some(v) { out.push(",\"strokeAlpha\":${std.json.encode(v)}") }
+    if path.fill_rule is .Some(v) { out.push(",\"fillRule\":${json_text(v)}") }
+    if path.transform is .Some(v) { out.push(",\"transform\":${json_text(v)}") }
+    out.push("}")
+    out
+}
+
+pub fn vector_json(vector: Vector) -> str {
+    let out = "{\"width\":${std.json.encode(vector.width)},\"height\":${std.json.encode(vector.height)},\"paths\":["
+    let first = true
+    for path in vector.paths {
+        if !first { out.push(",") }
+        out.push(path_json(path))
+        first = false
+    }
+    out.push("]}")
+    out
+}
+
+pub fn layer_json(layer: Layer) -> str {
+    match layer {
+        .Color { css } => json_text(css),
+        .Raster { path } => json_text(path),
+        .Vector { vector } => vector_json(vector),
+    }
+}
+
+pub fn candidate_json(candidate: IconCandidate) -> str {
+    match candidate {
+        .Raster { path } => json_text(path),
+        .Adaptive { background, foreground } => "{\"background\":${layer_json(background)},\"foreground\":${layer_json(foreground)}}",
+    }
+}
+
+pub fn candidates_json(candidates: Vec<IconCandidate>) -> str {
+    let out = "["
+    let first = true
+    for candidate in candidates {
+        if !first { out.push(",") }
+        out.push(candidate_json(candidate))
+        first = false
+    }
+    out.push("]")
+    out
+}
+
+pub fn strings_json(values: Vec<str>) -> str {
+    let out = "["
+    let first = true
+    for value in values {
+        if !first { out.push(",") }
+        out.push(json_text(value))
+        first = false
+    }
+    out.push("]")
+    out
+}
+

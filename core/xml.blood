@@ -1,0 +1,71 @@
+/// Flat XML scanning for Android resource files, asset catalogs and property lists.
+namespace mobiconkit
+
+@derive(Copy, Eq, std.Show)
+pub enum TagKind { Start, End, Empty, Text }
+
+pub struct Attribute {
+    pub name: str
+    pub value: str
+}
+
+/// One tag or text token. Local names are kept; prefixes such as `android:` are dropped.
+pub struct Tag {
+    pub kind: TagKind
+    pub name: str
+    pub text: str
+    pub attrs: Vec<Attribute>
+}
+
+/// Scans a small XML document into flat tags. Returns None on malformed XML.
+pub fn scan(text: str) -> Option<Vec<Tag>> {
+    let out: Vec<Tag> = []
+    let s = xml.Scanner.new()
+    s.push(text)
+    s.finish()
+    loop {
+        let step = s.next() catch {
+            xml.Error.Malformed { .. } | xml.Error.Truncated { .. } | xml.Error.TooLarge { .. } | xml.Error.TooManyAttributes { .. } | xml.Error.WrongState { .. } => return .None,
+        }
+        match step {
+            .Token(token) => {
+                let buf = s.buffer()
+                if token.kind is .Text {
+                    let body = std.text.from_utf8_lossy(token.content(buf))
+                    let trimmed = body.trim()
+                    if !trimmed.is_empty() {
+                        out.push(Tag { kind: .Text, name: "", text: trimmed.clone(), attrs: [] })
+                    }
+                } else if token.kind is .StartTag || token.kind is .EmptyTag || token.kind is .EndTag {
+                    let kind: TagKind =
+                        if token.kind is .StartTag { .Start }
+                        else if token.kind is .EmptyTag { .Empty }
+                        else { .End }
+                    let attrs: Vec<Attribute> = []
+                    let it = token.attrs(buf)
+                    while it.next(buf) is .Some(a) {
+                        attrs.push(Attribute {
+                            name: std.text.from_utf8_lossy(a.local(buf)),
+                            value: a.value(buf).clone(),
+                        })
+                    }
+                    out.push(Tag {
+                        kind,
+                        name: std.text.from_utf8_lossy(token.local(buf)),
+                        text: "",
+                        attrs,
+                    })
+                }
+            },
+            _ => break,
+        }
+    }
+    .Some(out)
+}
+
+pub fn attr(tag: Tag, name: str) -> Option<str> {
+    for a in tag.attrs {
+        if a.name == name { return .Some(a.value.clone()) }
+    }
+    .None
+}

@@ -1,0 +1,27 @@
+/// Ready-to-print JSON reports for the CLI and other tools.
+namespace mobiconkit
+
+pub fn android_report_json(root: str, variant: str, module: Option<str>) -> str needs { std.sys.Fs } fails { Error } {
+    let project = AndroidProject.open(root, variant, module)?
+    let root_json = std.json.encode(project.root)
+    let variant_json = std.json.encode(project.variant)
+    let module_json = std.json.encode(project.module)
+    let icons_json = candidates_json(project.icons())
+    "{\"platform\":\"android\",\"root\":${root_json},\"variant\":${variant_json},\"modulePath\":${module_json},\"icons\":${icons_json}}"
+}
+
+pub fn ios_report_json(root: str, xcode_project: Option<str>) -> str needs { std.sys.Fs } fails { Error } {
+    let project = IosProject.open(root)?
+    let root_json = std.json.encode(project.root)
+    let icons_json = strings_json(project.icons(xcode_project))
+    "{\"platform\":\"ios\",\"root\":${root_json},\"icons\":${icons_json}}"
+}
+
+pub fn all_report_json(root: str, variant: str, module: Option<str>, xcode_project: Option<str>) -> str needs { std.sys.Fs } fails { Error } {
+    let android = AndroidProject.open(root, variant, module)?
+    let ios = IosProject.open(root)?
+    let root_json = std.json.encode(android.root)
+    let android_json = candidates_json(android.icons())
+    let ios_json = strings_json(ios.icons(xcode_project))
+    "{\"platform\":\"all\",\"root\":${root_json},\"android\":${android_json},\"ios\":${ios_json}}"
+}

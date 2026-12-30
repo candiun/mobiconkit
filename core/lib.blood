@@ -1,0 +1,95 @@
+/// Shared types, file indexing and path helpers for mobiconkit.
+namespace mobiconkit
+
+/// A failure from open, or a missing or unreadable project.
+pub struct Error { pub message: str }
+
+/// Files of one project, relative to its root. Never host paths, so the same
+/// result can be compared between two machines or commits.
+pub struct Files {
+    pub root: str
+    pub paths: Vec<str>
+}
+
+priv const SKIP_DIRS: [str; 6] = [".git", "node_modules", "Pods", "build", ".gradle", "DerivedData"]
+
+/// Lists every file under `root`, skipping generated and dependency folders.
+pub fn Files.open(root: str) -> Files needs { std.sys.Fs } fails { Error } {
+    let clean = trim_slash(root)
+    let paths: Vec<str> = []
+    walk(clean, "", mut paths)?
+    Files { root: clean, paths }
+}
+
+/// Reads one file of the project as UTF-8 text, or returns None when it is missing or binary.
+pub fn Files.text(files: Files, rel: str) -> Option<str> needs { std.sys.Fs } {
+    let full = if files.root.is_empty() || files.root == "." { rel.clone() } else { "${files.root}/$rel" }
+    let text = std.sys.Fs.read_text(full) catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => return .None,
+    }
+    .Some(text)
+}
+
+pub fn Files.has(files: Files, rel: str) -> bool {
+    for path in files.paths {
+        if path == rel { return true }
+    }
+    false
+}
+
+priv fn walk(root: str, rel: str, mut out: Vec<str>) needs { std.sys.Fs } fails { Error } {
+    let dir = if rel.is_empty() { root.clone() } else { "${root}/${rel}" }
+    let entries = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { .. } => fail Error { message: "cannot list $dir" },
+    }
+    for entry in entries {
+        let path = if rel.is_empty() { entry.name.clone() } else { "${rel}/${entry.name}" }
+        if entry.kind is std.sys.FileKind.Dir {
+            let skip = false
+            for name in SKIP_DIRS {
+                if entry.name == name { skip = true }
+            }
+            if skip { continue }
+            walk(root, path, mut out)?
+        } else {
+            out.push(path)
+        }
+    }
+}
+
+/// Removes trailing slashes, keeping "/" and ".".
+pub fn trim_slash(path: str) -> str {
+    let end = path.len()
+    while end > 1 && path.byte(end - 1) == 47 { end -= 1 }
+    path[0..end].clone()
+}
+
+/// The name after the last slash.
+pub fn leaf(path: str) -> str {
+    let at = std.text.rfind(path, "/") catch { NotFound => return path.clone() }
+    path[at + 1..path.len()].clone()
+}
+
+/// Everything through the last slash, or "" when there is none.
+pub fn dir_of(path: str) -> str {
+    let at = std.text.rfind(path, "/") catch { NotFound => return "" }
+    path[0..at + 1].clone()
+}
+
+/// A file name without its final extension.
+pub fn stem(name: str) -> str {
+    let at = std.text.rfind(name, ".") catch { NotFound => return name.clone() }
+    name[0..at].clone()
+}
+
+pub fn is_raster(path: str) -> bool {
+    let lower = std.text.ascii_lower_str(path)
+    lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg") || lower.ends_with(".webp")
+}
+
+pub fn push_unique(mut out: Vec<str>, value: str) {
+    for existing in out {
+        if existing == value { return }
+    }
+    out.push(value.clone())
+}
