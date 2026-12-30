@@ -19,8 +19,11 @@ Blood is pre-alpha and changes between releases. This workspace pins `0.0.28` in
 Use it as a Blood library:
 
 ```sh
-blood pkg add github:candiun/mobiconkit@v0.1.0 --path core
+blood pkg add github:candiun/mobiconkit@v0.1.0 --path core --name mobiconkit --caps Fs
 ```
+
+`--name mobiconkit` gives the package the name its `namespace` uses; `--caps Fs` grants the
+filesystem access its project walker declares.
 
 Build the CLI:
 
