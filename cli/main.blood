@@ -1,10 +1,10 @@
 namespace mobiconkit_cli
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.2.0"
 
-const HELP: str = "mobiconkit 0.1.0: app icon candidates for Android and iOS projects\n\nUsage:\n  mobiconkit android <project> [--variant <name>] [--module <name>]\n  mobiconkit ios <project> [--project <xcode-project-path>]\n  mobiconkit all <project> [options for both]\n\nPrints JSON to stdout. Paths are relative to <project>.\n\nCommands:\n  android   Launcher icon candidates from Gradle sources: raster paths and adaptive layers\n  ios       App icon bitmap paths from Xcode build settings, asset catalogs and Info.plist\n  all       Android and iOS candidates from one project root\n\nOptions:\n  --variant <name>   Android build variant (default: debug)\n  --module <name>    Android Gradle module, such as app or feature/login (default: first app module)\n  --project <path>   iOS Xcode project folder, preferred when several exist\n  -V, --version      Print version\n  -h, --help         Show this help\n"
+const HELP: str = "mobiconkit 0.2.0: app icon candidates for Android and iOS projects\n\nUsage:\n  mobiconkit android <project> [--variant <name>] [--module <name>]\n  mobiconkit ios <project> [--project <xcode-project-path>]\n  mobiconkit all <project> [options for both]\n  mobiconkit app <path.app>\n  mobiconkit apk <file.apk> [--out <dir>]\n\nPrints JSON to stdout. Source paths are relative to <project>.\n\nCommands:\n  android   Launcher icon candidates from Gradle sources: rasters, adaptive and monochrome layers\n  ios       App icon candidates from Xcode sources: Icon Composer, asset catalogs and Info.plist\n  all       Android and iOS candidates from one project root\n  app       Loose icon bitmaps in a built .app bundle (reads binary or XML Info.plist)\n  apk       Icon paths in a built .apk via aapt2 dump badging; --out extracts the chosen raster\n\nOptions:\n  --variant <name>   Android build variant (default: debug)\n  --module <name>    Android Gradle module, such as app or feature/login (default: first app module)\n  --project <path>   iOS Xcode project folder, preferred when several exist\n  --out <dir>        With apk: extract the chosen raster icon into this folder\n  -V, --version      Print version\n  -h, --help         Show this help\n"
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } fails { std.sys.IoError } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let args = std.os.args()
     if args.len() == 0 {
         std.sys.Stdio.write_out(HELP)?
@@ -19,18 +19,20 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } fails { std
         std.sys.Stdio.write_out("${VERSION}\n")?
         return 0
     }
-    if command != "android" && command != "ios" && command != "all" {
+    let known = command == "android" || command == "ios" || command == "all" || command == "app" || command == "apk"
+    if !known {
         std.sys.Stdio.eprintln("mobiconkit: unknown command \"${command}\". Run mobiconkit --help.")
         return 2
     }
     if args.len() < 2 {
-        std.sys.Stdio.eprintln("mobiconkit: missing project folder. Run mobiconkit --help.")
+        std.sys.Stdio.eprintln("mobiconkit: missing project or artifact path. Run mobiconkit --help.")
         return 2
     }
     let root = args[1]
     let variant = "debug"
     let module: Option<str> = .None
     let xcode_project: Option<str> = .None
+    let out_dir: Option<str> = .None
     let i: u64 = 2
     while i < args.len() {
         let flag = args[i]
@@ -38,7 +40,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } fails { std
             std.sys.Stdio.write_out(HELP)?
             return 0
         }
-        if flag == "--variant" || flag == "--module" || flag == "--project" {
+        if flag == "--variant" || flag == "--module" || flag == "--project" || flag == "--out" {
             if i + 1 >= args.len() {
                 std.sys.Stdio.eprintln("mobiconkit: $flag needs a value.")
                 return 2
@@ -48,14 +50,30 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } fails { std
                 variant = value
             } else if flag == "--module" {
                 module = .Some(value)
-            } else {
+            } else if flag == "--project" {
                 xcode_project = .Some(value)
+            } else {
+                out_dir = .Some(value)
             }
             i += 2
             continue
         }
         std.sys.Stdio.eprintln("mobiconkit: unknown option \"${flag}\". Run mobiconkit --help.")
         return 2
+    }
+    if command == "apk" {
+        return apk_command(root, out_dir)?
+    }
+    if command == "app" {
+        let icons = mobiconkit.app_bundle_icons(root) catch {
+            mobiconkit.Error { message } => {
+                std.sys.Stdio.eprintln("mobiconkit: ${message}")
+                return 1
+            },
+        }
+        let output = mobiconkit.app_report_json(root, icons)
+        std.sys.Stdio.write_out("${output}\n")?
+        return 0
     }
     let output: str = if command == "android" {
         mobiconkit.android_report_json(root, variant, module) catch {
@@ -80,5 +98,57 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } fails { std
         }
     }
     std.sys.Stdio.write_out("${output}\n")?
+    0
+}
+
+priv fn tool_output(program: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for a in args { std.sys.arg(mut cmd, a) }
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return .None }
+    if out.timed_out { return .None }
+    match out.status {
+        .Code { code } => if code == 0 { .Some(out.stdout) } else { .None },
+        _ => .None,
+    }
+}
+
+priv fn apk_command(apk: str, out_dir: Option<str>) -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let aapt2 = std.sys.Env.var("AAPT2") ?? "aapt2"
+    let dump_args: Vec<str> = []
+    dump_args.push("dump")
+    dump_args.push("badging")
+    dump_args.push(apk.clone())
+    let .Some(badging) = tool_output(aapt2, dump_args) else {
+        std.sys.Stdio.eprintln("mobiconkit: could not run aapt2. Install Android build-tools or set AAPT2 to its path.")
+        return 1
+    }
+    let icons = mobiconkit.badging_icons(badging)
+    let chosen = mobiconkit.choose_badging_raster(icons)
+    let extracted: Option<str> = .None
+    if chosen is .Some(icon) {
+        if out_dir is .Some(dir) {
+            if icon.path.starts_with("/") || icon.path.contains("..") {
+                std.sys.Stdio.eprintln("mobiconkit: refused unsafe archive path \"${icon.path}\".")
+                return 1
+            }
+            std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("mobiconkit: cannot create $dir.")
+                return 1
+            } }
+            let unzip_args: Vec<str> = []
+            unzip_args.push("-o")
+            unzip_args.push(apk.clone())
+            unzip_args.push(icon.path.clone())
+            unzip_args.push("-d")
+            unzip_args.push(dir.clone())
+            if tool_output("unzip", unzip_args) is .None {
+                std.sys.Stdio.eprintln("mobiconkit: could not extract ${icon.path} with unzip.")
+                return 1
+            }
+            extracted = .Some("${dir}/${icon.path}")
+        }
+    }
+    let report = mobiconkit.apk_report_json(apk, icons, chosen, extracted)
+    std.sys.Stdio.write_out("${report}\n")?
     0
 }

@@ -1,0 +1,28 @@
+{
+  "features" : [
+    "refractivity"
+  ],
+  "fill" : {
+    "solid" : "extended-srgb:1,0.5,0,1"
+  },
+  "groups" : [
+    {
+      "name" : "Glyph",
+      "layers" : [
+        {
+          "name" : "Shape",
+          "image-name" : "glyph.png"
+        }
+      ],
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.35
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : [
+      "iOS"
+    ]
+  }
+}

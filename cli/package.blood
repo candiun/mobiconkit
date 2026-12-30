@@ -1,9 +1,9 @@
 Package {
     name: "mobiconkit_cli"
-    version: "0.1.0"
+    version: "0.2.0"
     entry: "mobiconkit_cli.main"
     deps: [
         Dep { name: "mobiconkit", source: .Path { path: "../core" }, caps: [.Fs] }
     ]
-    caps: [.Fs, .Env, .Stdio]
+    caps: [.Fs, .Env, .Stdio, .Process]
 }

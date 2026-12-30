@@ -56,8 +56,82 @@ test "ios project resolves icons named in Info.plist" {
         write_ios_file("proj/App/Icon-60@2x.png", "x")?
         let icons = ios_icons("proj", .None)?
         assert icons.len() == 1
-        assert icons[0] == "App/Icon-60@2x.png"
+        match icons[0] {
+            .Raster { path } => assert path == "App/Icon-60@2x.png",
+            _ => assert false,
+        }
     }
+}
+
+test "composer colors convert to CSS hex" {
+    let solid = composer_color("extended-srgb:1,0.5,0,1") ?? ""
+    assert solid == "#ff8000ff"
+    let gray = composer_color("extended-gray:1,0.5") ?? ""
+    assert gray == "#ffffff80"
+    assert composer_color("nope") is .None
+}
+
+test "XML plist reads nested CFBundleIcons and alternates" {
+    let xml = r#"<plist version="1.0"><dict>
+      <key>CFBundleIcons</key><dict>
+        <key>CFBundlePrimaryIcon</key><dict>
+          <key>CFBundleIconName</key><string>BrandIcon</string>
+          <key>CFBundleIconFiles</key><array><string>Icon-60</string></array>
+        </dict>
+        <key>CFBundleAlternateIcons</key><dict>
+          <key>AltIcon</key><dict>
+            <key>CFBundleIconFiles</key><array><string>Alt-60</string></array>
+          </dict>
+        </dict>
+      </dict>
+    </dict></plist>"#
+    let icons = plist_icons(xml)
+    let name = icons.name ?? ""
+    assert name == "BrandIcon"
+    assert icons.files.contains("Icon-60")
+    assert icons.files.contains("Alt-60")
+    assert icons.names.contains("AltIcon")
+}
+
+test "binary plist reads nested CFBundleIcons" {
+    let encoded = "YnBsaXN0MDDSAQIDCV8QEkNGQnVuZGxlSWNvbnN+aXBhZF1DRkJ1bmRsZUljb25z0QQFXxATQ0ZCdW5kbGVQcmltYXJ5SWNvbtEGB18QEUNGQnVuZGxlSWNvbkZpbGVzoQhXSWNvbi03MtIECgsQXxAWQ0ZCdW5kbGVBbHRlcm5hdGVJY29uc9IGDA0PXxAQQ0ZCdW5kbGVJY29uTmFtZaEOV0ljb24tNjBZQnJhbmRJY29u0RESV0FsdEljb27RBhOhFFZBbHQtNjAIDSIwM0lMYGJqb4iNoKKqtLe/wsQAAAAAAAABAQAAAAAAAAAVAAAAAAAAAAAAAAAAAAAAyw=="
+    let bytes = std.enc.base64_decode_vec(encoded, std.enc.Base64.Standard)?
+    let icons = plist_icons(bytes)
+    let name = icons.name ?? ""
+    assert name == "BrandIcon"
+    assert icons.files.contains("Icon-60")
+    assert icons.files.contains("Alt-60")
+    assert icons.files.contains("Icon-72")
+    assert icons.names.contains("AltIcon")
+}
+
+test "Icon Composer bundle returns a composer candidate" {
+    provide { std.sys.MemFs } {
+        write_ios_file(
+            "proj/App.xcodeproj/project.pbxproj",
+            "ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;",
+        )?
+        write_ios_file(
+            "proj/App/AppIcon.icon/icon.json",
+            r#"{"fill":{"solid":"extended-srgb:1,0.5,0,1"},"groups":[{"layers":[{"image-name":"glyph.png"}]}]}"#,
+        )?
+        write_ios_file("proj/App/AppIcon.icon/Assets/glyph.png", "x")?
+        let icons = ios_icons("proj", .None)?
+        assert icons.len() == 1
+        let json = candidates_json(icons)
+        assert json.contains("\"composer\":{\"fill\":\"#ff8000ff\"")
+        assert json.contains("App/AppIcon.icon/Assets/glyph.png")
+    }
+}
+
+test "file path lists keep relative entries" {
+    let paths: Vec<str> = []
+    paths.push("App/Info.plist")
+    paths.push("App/Icon.png")
+    let files = Files.open_paths("proj", paths)
+    assert files.root == "proj"
+    assert files.has("App/Icon.png")
+    assert !files.has("missing.png")
 }
 
 test "ios project finds catalog icon through build settings" {
@@ -73,6 +147,9 @@ test "ios project finds catalog icon through build settings" {
         write_ios_file("proj/ios/App/Assets.xcassets/AppIcon.appiconset/icon-60@3x.png", "x")?
         let icons = ios_icons("proj", .Some("ios/App.xcodeproj"))?
         assert icons.len() == 1
-        assert icons[0] == "ios/App/Assets.xcassets/AppIcon.appiconset/icon-60@3x.png"
+        match icons[0] {
+            .Raster { path } => assert path == "ios/App/Assets.xcassets/AppIcon.appiconset/icon-60@3x.png",
+            _ => assert false,
+        }
     }
 }

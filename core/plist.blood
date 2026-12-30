@@ -1,0 +1,359 @@
+/// XML and binary property list parsing for iOS Info.plist icon names.
+namespace mobiconkit
+
+pub enum PlistValue {
+    Null
+    Bool { value: bool }
+    Integer { value: i64 }
+    Real { value: f64 }
+    Str { value: str }
+    Array { items: Vec<PlistValue> }
+    Dict { entries: Vec<(str, PlistValue)> }
+    Data
+}
+
+pub struct PlistIcons {
+    pub name: Option<str>
+    pub names: Vec<str>
+    pub files: Vec<str>
+    pub file: Option<str>
+}
+
+pub fn parse_plist(bytes: [u8]) -> Option<PlistValue> {
+    if bytes.len() >= 8 && is_bplist(bytes) { return parse_bplist(bytes) }
+    let text = std.text.from_utf8_lossy(bytes)
+    parse_xml_plist(text)
+}
+
+priv fn is_bplist(bytes: [u8]) -> bool {
+    let header = "bplist00"
+    let i: u64 = 0
+    while i < 8 {
+        if bytes[i] != header.byte(i) { return false }
+        i += 1
+    }
+    true
+}
+
+pub fn plist_icons(bytes: [u8]) -> PlistIcons {
+    let out = PlistIcons { name: .None, names: [], files: [], file: .None }
+    let value = parse_plist(bytes) ?? PlistValue.Null
+    extract_icons(move value, 0, mut out)
+    out
+}
+
+priv fn extract_icons(move value: PlistValue, depth: i64, mut out: PlistIcons) {
+    if depth > 4 { return }
+    let .Dict { entries } = value else { return }
+    for entry in move entries {
+        let key = entry.0
+        let val = entry.1
+        match key {
+            "CFBundleIconName" => {
+                if val is .Str { value: name_text } {
+                    if out.name is .None { out.name = .Some(name_text) }
+                }
+            },
+            "CFBundleIconFile" => {
+                if val is .Str { value: file_text } {
+                    if out.file is .None { out.file = .Some(file_text) }
+                }
+            },
+            "CFBundleIconFiles" | "CFBundleIconFiles~iphone" | "CFBundleIconFiles~ipad" => {
+                append_icon_files(val, mut out)
+            },
+            "CFBundleIcons" | "CFBundleIcons~ipad" | "CFBundleAlternateIcons" => {
+                extract_nested(move val, depth + 1, mut out)
+            },
+            _ => {},
+        }
+    }
+}
+
+priv fn extract_nested(move value: PlistValue, depth: i64, mut out: PlistIcons) {
+    if depth > 4 { return }
+    let .Dict { entries } = value else { return }
+    for entry in move entries {
+        let key = entry.0
+        let val = entry.1
+        if key == "CFBundlePrimaryIcon" {
+            extract_icons(move val, depth + 1, mut out)
+        } else if key == "CFBundleAlternateIcons" {
+            let .Dict { entries: alts } = val else { continue }
+            for alt in move alts {
+                push_unique(mut out.names, alt.0)
+                extract_icons(move alt.1, depth + 1, mut out)
+            }
+        }
+    }
+}
+
+priv fn append_icon_files(value: PlistValue, mut out: PlistIcons) {
+    match value {
+        .Str { value: text } => push_unique(mut out.files, text),
+        .Array { items } => {
+            for item in items {
+                if item is .Str { value: text } { push_unique(mut out.files, text) }
+            }
+        },
+        _ => {},
+    }
+}
+
+priv fn parse_xml_plist(text: str) -> Option<PlistValue> {
+    let .Some(tags) = scan(text) else { return .None }
+    let i: u64 = 0
+    while i < tags.len() {
+        if (tags[i].kind is .Start || tags[i].kind is .Empty) && tags[i].name != "plist" {
+            let parsed = parse_xml_value(tags, i)
+            if parsed is .Some(pair) { return .Some(pair.0) }
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn parse_xml_value(tags: Vec<Tag>, at: u64) -> Option<(PlistValue, u64)> {
+    let i = at
+    while i < tags.len() && tags[i].kind is .Text { i += 1 }
+    if i >= tags.len() { return .None }
+    let kind = tags[i].kind
+    let name = tags[i].name.clone()
+    if name == "dict" {
+        if kind is .Empty { return .Some((PlistValue.Dict { entries: [] }, i + 1)) }
+        return parse_xml_dict(tags, i + 1)
+    }
+    if name == "array" {
+        if kind is .Empty { return .Some((PlistValue.Array { items: [] }, i + 1)) }
+        return parse_xml_array(tags, i + 1)
+    }
+    if name == "true" { return .Some((PlistValue.Bool { value: true }, i + 1)) }
+    if name == "false" { return .Some((PlistValue.Bool { value: false }, i + 1)) }
+    if name == "data" { return .Some((PlistValue.Data, i + 1)) }
+    let is_scalar = name == "string" || name == "key" || name == "integer" || name == "real" || name == "date"
+    if !is_scalar { return .None }
+    let text = ""
+    let next = i + 1
+    if kind is .Start {
+        let j = i + 1
+        while j < tags.len() {
+            if tags[j].kind is .Text {
+                text = tags[j].text.clone()
+                j += 1
+                continue
+            }
+            if tags[j].kind is .End && tags[j].name == name {
+                next = j + 1
+                break
+            }
+            j += 1
+        }
+    }
+    let value: PlistValue = if name == "integer" {
+        let parsed = std.text.parse_i64(text.trim()) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+        PlistValue.Integer { value: parsed }
+    } else if name == "real" {
+        let parsed = std.num.parse_f64(text.trim()) catch { std.Malformed { .. } => 0.0 }
+        PlistValue.Real { value: parsed }
+    } else {
+        PlistValue.Str { value: text.trim().clone() }
+    }
+    .Some((value, next))
+}
+
+priv fn parse_xml_dict(tags: Vec<Tag>, start: u64) -> Option<(PlistValue, u64)> {
+    let entries: Vec<(str, PlistValue)> = []
+    let j = start
+    while j < tags.len() {
+        if tags[j].kind is .Text { j += 1; continue }
+        if tags[j].kind is .End && tags[j].name == "dict" {
+            return .Some((PlistValue.Dict { entries }, j + 1))
+        }
+        if tags[j].kind is .Start && tags[j].name == "key" {
+            let key = ""
+            let k = j + 1
+            while k < tags.len() {
+                if tags[k].kind is .Text {
+                    key = tags[k].text.clone()
+                    k += 1
+                    continue
+                }
+                if tags[k].kind is .End && tags[k].name == "key" {
+                    k += 1
+                    break
+                }
+                k += 1
+            }
+            while k < tags.len() && tags[k].kind is .Text { k += 1 }
+            let .Some(parsed) = parse_xml_value(tags, k) else { return .None }
+            entries.push((key.clone(), parsed.0))
+            j = parsed.1
+            continue
+        }
+        return .None
+    }
+    .None
+}
+
+priv fn parse_xml_array(tags: Vec<Tag>, start: u64) -> Option<(PlistValue, u64)> {
+    let items: Vec<PlistValue> = []
+    let j = start
+    while j < tags.len() {
+        if tags[j].kind is .Text { j += 1; continue }
+        if tags[j].kind is .End && tags[j].name == "array" {
+            return .Some((PlistValue.Array { items }, j + 1))
+        }
+        let .Some(parsed) = parse_xml_value(tags, j) else { return .None }
+        items.push(parsed.0)
+        j = parsed.1
+    }
+    .None
+}
+
+priv fn parse_bplist(bytes: [u8]) -> Option<PlistValue> {
+    if bytes.len() < 40 { return .None }
+    let trailer = bytes.len() - 32
+    let offset_int_size = bytes[trailer + 6].to_u64()
+    let object_ref_size = bytes[trailer + 7].to_u64()
+    let num_objects = read_be(bytes, trailer + 8, 8)?
+    let top_object = read_be(bytes, trailer + 16, 8)?
+    let offset_table = read_be(bytes, trailer + 24, 8)?
+    if offset_int_size == 0 || offset_int_size > 8 { return .None }
+    if object_ref_size == 0 || object_ref_size > 8 { return .None }
+    if top_object >= num_objects { return .None }
+    if offset_table + num_objects * offset_int_size > bytes.len() { return .None }
+    parse_bplist_object(bytes, offset_table, offset_int_size, object_ref_size, num_objects, top_object, 0)
+}
+
+priv fn read_be(bytes: [u8], at: u64, size: u64) -> Option<u64> {
+    if at + size > bytes.len() { return .None }
+    let value: u64 = 0
+    let i: u64 = 0
+    while i < size {
+        value = (value << 8) | bytes[at + i].to_u64()
+        i += 1
+    }
+    .Some(value)
+}
+
+priv fn bplist_count(bytes: [u8], off: u64, low: u64) -> Option<(u64, u64)> {
+    if low != 15 { return .Some((low, off + 1)) }
+    let at = off + 1
+    if at >= bytes.len() { return .None }
+    let marker = bytes[at]
+    if (marker >> 4) != 1 { return .None }
+    let bits = (marker & 15).to_u64()
+    if bits > 3 { return .None }
+    let size: u64 = 1
+    let i: u64 = 0
+    while i < bits {
+        size = size << 1
+        i += 1
+    }
+    let count = read_be(bytes, at + 1, size)?
+    .Some((count, at + 1 + size))
+}
+
+priv fn parse_bplist_object(
+    bytes: [u8],
+    offset_table: u64,
+    offset_int_size: u64,
+    object_ref_size: u64,
+    num_objects: u64,
+    index: u64,
+    depth: i64,
+) -> Option<PlistValue> {
+    if depth > 64 || index >= num_objects { return .None }
+    let off = read_be(bytes, offset_table + index * offset_int_size, offset_int_size)?
+    if off >= bytes.len() { return .None }
+    let marker = bytes[off]
+    let kind = marker >> 4
+    let low = (marker & 15).to_u64()
+    if kind == 0 {
+        if marker == 8 { return .Some(PlistValue.Bool { value: false }) }
+        if marker == 9 { return .Some(PlistValue.Bool { value: true }) }
+        return .Some(PlistValue.Null)
+    }
+    if kind == 1 {
+        let size: u64 = 1
+        let i: u64 = 0
+        while i < low && size < 9 {
+            size = size << 1
+            i += 1
+        }
+        let value = read_be(bytes, off + 1, size)?
+        return .Some(PlistValue.Integer { value: value.to_i64() })
+    }
+    if kind == 4 { return .Some(PlistValue.Data) }
+    if kind == 5 || kind == 6 || kind == 7 {
+        let .Some(count_info) = bplist_count(bytes, off, low) else { return .None }
+        let count = count_info.0
+        let pos = count_info.1
+        if kind == 5 || kind == 7 {
+            if pos + count > bytes.len() || count > 1_048_576 { return .None }
+            let slice = bytes[pos..pos + count].to_vec()
+            return .Some(PlistValue.Str { value: std.text.from_utf8_lossy(slice) })
+        }
+        if pos + count * 2 > bytes.len() || count > 1_048_576 { return .None }
+        let out = ""
+        let i: u64 = 0
+        while i < count {
+            let hi = bytes[pos + i * 2].to_u64()
+            let lo = bytes[pos + i * 2 + 1].to_u64()
+            let unit = (hi << 8) | lo
+            if unit >= 0xD800 && unit <= 0xDBFF && i + 1 < count {
+                let hi2 = bytes[pos + (i + 1) * 2].to_u64()
+                let lo2 = bytes[pos + (i + 1) * 2 + 1].to_u64()
+                let unit2 = (hi2 << 8) | lo2
+                if unit2 >= 0xDC00 && unit2 <= 0xDFFF {
+                    let scalar = 66560 + ((unit - 0xD800) << 10) + (unit2 - 0xDC00)
+                    out.push(std.text.from_scalar(scalar.to_u32()))
+                    i += 2
+                    continue
+                }
+            }
+            if unit >= 0xD800 && unit <= 0xDFFF {
+                out.push(std.text.from_scalar(65533))
+            } else {
+                out.push(std.text.from_scalar(unit.to_u32()))
+            }
+            i += 1
+        }
+        return .Some(PlistValue.Str { value: out })
+    }
+    if kind == 10 {
+        let .Some(count_info) = bplist_count(bytes, off, low) else { return .None }
+        let count = count_info.0
+        let pos = count_info.1
+        let items: Vec<PlistValue> = []
+        let i: u64 = 0
+        while i < count && i < 65536 {
+            let ref_index = read_be(bytes, pos + i * object_ref_size, object_ref_size)?
+            let .Some(item) = parse_bplist_object(bytes, offset_table, offset_int_size, object_ref_size, num_objects, ref_index, depth + 1) else { return .None }
+            items.push(item)
+            i += 1
+        }
+        return .Some(PlistValue.Array { items })
+    }
+    if kind == 13 {
+        let .Some(count_info) = bplist_count(bytes, off, low) else { return .None }
+        let count = count_info.0
+        let pos = count_info.1
+        let entries: Vec<(str, PlistValue)> = []
+        let i: u64 = 0
+        while i < count && i < 65536 {
+            let key_index = read_be(bytes, pos + i * object_ref_size, object_ref_size)?
+            let val_index = read_be(bytes, pos + count * object_ref_size + i * object_ref_size, object_ref_size)?
+            let .Some(key_value) = parse_bplist_object(bytes, offset_table, offset_int_size, object_ref_size, num_objects, key_index, depth + 1) else { return .None }
+            let .Some(val_value) = parse_bplist_object(bytes, offset_table, offset_int_size, object_ref_size, num_objects, val_index, depth + 1) else { return .None }
+            let key = match key_value {
+                .Str { value } => value,
+                _ => "",
+            }
+            if !key.is_empty() { entries.push((key, val_value)) }
+            i += 1
+        }
+        return .Some(PlistValue.Dict { entries })
+    }
+    .Some(PlistValue.Null)
+}

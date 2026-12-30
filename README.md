@@ -19,7 +19,7 @@ Blood is pre-alpha and changes between releases. This workspace pins `0.0.28` in
 Use it as a Blood library:
 
 ```sh
-blood pkg add github:candiun/mobiconkit@v0.1.0 --path core --name mobiconkit --caps Fs
+blood pkg add github:candiun/mobiconkit@v0.2.0 --path core --name mobiconkit --caps Fs
 ```
 
 `--name mobiconkit` gives the package the name its `namespace` uses; `--caps Fs` grants the
@@ -43,6 +43,8 @@ The CLI is also attached to releases. To use a newer commit between releases, pa
 mobiconkit android <project> [--variant <name>] [--module <name>]
 mobiconkit ios <project> [--project <xcode-project-path>]
 mobiconkit all <project> [options for both]
+mobiconkit app <path.app>
+mobiconkit apk <file.apk> [--out <dir>]
 mobiconkit --version
 mobiconkit --help
 ```
@@ -54,6 +56,7 @@ Options:
 | `--variant <name>` | Android, all | Build variant or flavor, such as `debug`, `freeRelease`. Sets source set order like Android Gradle does |
 | `--module <name>` | Android, all | Gradle module name, such as `app` or `feature/login`. Default: first module whose `build.gradle(.kts)` uses `com.android.application` |
 | `--project <path>` | iOS, all | Xcode project folder to prefer when several projects set an app icon name |
+| `--out <dir>` | apk | Extract the chosen raster icon from the APK into this folder |
 
 Output is always JSON on stdout. Errors go to stderr and exit with status `1`; bad usage exits
 with `2`.
@@ -140,6 +143,10 @@ A `<Layer>` is one of:
 - a string: a CSS color (`#rrggbbaa`) or a raster path,
 - a vector object `{ "width", "height", "paths": [ ... ] }`.
 
+Adaptive candidates may carry `"monochrome"` with a third layer for Android 13+ themed icons.
+Xcode 26 Icon Composer bundles produce `{ "composer": { "fill": "#rrggbbaa", "layers": ["path", ...] } }`
+where `fill` is the background color (or `null`) and `layers` are bottom-to-top asset images.
+
 Each vector path has:
 
 | Field | Type | Notes |
@@ -188,8 +195,10 @@ Public API (`namespace mobiconkit`):
 | `ios_icons(root, xcode_project)` | Open and extract in one call |
 | `android_report_json`, `ios_report_json`, `all_report_json` | Ready-to-print report objects |
 | `candidates_json`, `candidate_json`, `layer_json`, `vector_json`, `paint_json`, `strings_json` | Serialize the data model to JSON |
-| `android_color`, `resource_ref`, `manifest_icon_refs`, `adaptive_refs`, `parse_colors`, `source_sets` | Pure Android helpers, testable without a filesystem |
-| `catalog_paths`, `setting_names_pbxproj`, `setting_names_xcconfig` | Pure iOS helpers |
+| `android_color`, `resource_ref`, `manifest_icon_refs`, `adaptive_refs`, `parse_colors`, `source_sets`, `badging_icons`, `choose_badging_raster` | Pure Android helpers, testable without a filesystem |
+| `catalog_paths`, `setting_names_pbxproj`, `setting_names_xcconfig`, `plist_icons`, `parse_plist`, `parse_composer`, `composer_color` | Pure iOS helpers (XML and binary plists, Icon Composer) |
+| `app_bundle_icons`, `app_report_json` | Built `.app` bundle extraction (loose icons named by binary or XML Info.plist) |
+| `Files.open_paths(root, paths)` | Build a bounded file index from a caller-provided list, such as a git tree |
 
 The data model is in `core/types.blood`: `IconCandidate`, `Layer`, `Vector`, `VectorPath`, `Paint`,
 `GradientStop`. Functions that read files declare `needs { std.sys.Fs }`, so tests can swap in
@@ -207,23 +216,32 @@ Android:
    `@mipmap/ic_launcher`.
 5. Resolves colors from literals, `@android:color/*` and `@color/*` in `res/values*`.
 6. Resolves densities from highest (`xxxhdpi`) to lowest for `mipmap` and `drawable`.
-7. Parses adaptive icons (`background`/`foreground` attributes or child tags), `bitmap`, `inset`,
-   `shape` and `vector` drawables, including `aapt:attr` linear and radial gradients, path paints,
-   alpha, caps/joins, fill type and `<group>` transforms.
+7. Parses adaptive icons (`background`/`foreground`/`monochrome` attributes or child tags),
+   `bitmap`, `inset`, `shape` and `vector` drawables, including `aapt:attr` linear and radial
+   gradients, path paints, alpha, caps/joins, fill type and `<group>` transforms.
 
 iOS:
 
-1. Reads `ASSETCATALOG_COMPILER_APPICON_NAME` from `project.pbxproj` and `.xcconfig` files, plus
-   `CFBundleIconName`, `CFBundleIconFile` and `CFBundleIconFiles` from XML `Info.plist` files.
-2. Ranks `.appiconset/Contents.json` entries by idiom, platform, size and scale, skipping `mac`,
+1. Reads `ASSETCATALOG_COMPILER_APPICON_NAME` from `project.pbxproj` and `.xcconfig` files
+   (including conditional keys such as `[sdk=iphoneos*]`), plus `CFBundleIconName`,
+   `CFBundleIconFile`, `CFBundleIconFiles`, `CFBundleIcons`/`CFBundlePrimaryIcon`,
+   device-specific keys and `CFBundleAlternateIcons` from XML or binary `Info.plist` files.
+2. Reads Xcode 26 Icon Composer bundles (`<Name>.icon/icon.json` + `Assets/*`), which supersede
+   asset catalogs: background fill and ordered layer images.
+3. Ranks `.appiconset/Contents.json` entries by idiom, platform, size and scale, skipping `mac`,
    `watch` and dark/tinted appearance variants.
-3. Adds bitmaps from the chosen app icon set, then falls back to any raster in that set.
-4. Resolves `Info.plist` icon names in the plist's folder, including `@2x`/`@3x` and `~` variants.
+4. Adds bitmaps from the chosen app icon set, then falls back to any raster in that set.
+5. Resolves `Info.plist` icon names in the plist's folder, including `@2x`/`@3x` and `~` variants.
 
 ## Limits
 
-- Project sources only: binary `Info.plist` files are not decoded, and Android compiled resource
-  tables (`.apk`/`.aab`) are not read.
+- Source commands read project files only. `mobiconkit app` reads a built `.app` bundle's Info.plist
+  and loose icon bitmaps; compiled `Assets.car` is not unpacked.
+- `mobiconkit apk` requires `aapt2` (Android SDK build-tools or `AAPT2=/path/to/aapt2`) and `unzip`;
+  it resolves icon paths and extracts the highest-density raster, skipping adaptive XML entries.
+  It does not compose vector drawables from a compiled APK.
+- Project walks are bounded: 50,000 files, 32 folder levels, 1 MiB metadata per file, 8 MiB bitmaps
+  per file; symlinks are skipped. `Files.open_paths` lets callers supply their own bounded list.
 - Android parses the highest-density XML resource for a name; complex resource qualifiers beyond
   density and source sets are not modeled.
 - Android vector support covers what launcher icons use: paths, groups, fills, strokes, gradients
@@ -245,8 +263,8 @@ sh scripts/smoke.sh ./mobiconkit
 ```
 
 Tests live next to the code in `core/*_tests.blood`. Parser tests are pure; project tests use
-`std.sys.MemFs`. `fixtures/` holds a small Gradle project and a small Xcode project for CLI smoke
-checks.
+`std.sys.MemFs`. `fixtures/` holds Gradle and Xcode projects, an Icon Composer bundle, and a built
+`.app`-style folder with a binary Info.plist for CLI smoke checks.
 
 Layout:
 

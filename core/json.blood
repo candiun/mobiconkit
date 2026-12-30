@@ -77,7 +77,18 @@ pub fn layer_json(layer: Layer) -> str {
 pub fn candidate_json(candidate: IconCandidate) -> str {
     match candidate {
         .Raster { path } => json_text(path),
-        .Adaptive { background, foreground } => "{\"background\":${layer_json(background)},\"foreground\":${layer_json(foreground)}}",
+        .Adaptive { background, foreground, monochrome } => {
+            let out = "{\"background\":${layer_json(background)},\"foreground\":${layer_json(foreground)}"
+            if monochrome is .Some(layer) { out.push(",\"monochrome\":${layer_json(layer)}") }
+            out.push("}")
+            out
+        },
+        .Composer { fill, layers } => {
+            let out = "{\"composer\":{\"fill\":"
+            if fill is .Some(css) { out.push(json_text(css)) } else { out.push("null") }
+            out.push(",\"layers\":${strings_json(layers)}}}")
+            out
+        },
     }
 }
 

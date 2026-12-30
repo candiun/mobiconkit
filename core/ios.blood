@@ -1,10 +1,23 @@
 /// iOS app icon extraction from Xcode project sources.
-/// Reads build settings, .appiconset Contents.json and Info.plist without building.
+/// Reads build settings, Icon Composer bundles, .appiconset Contents.json and Info.plist
+/// (XML or binary) without building.
 namespace mobiconkit
 
 pub struct IosProject {
     pub root: str
     pub files: Files
+}
+
+priv struct Catalog {
+    dir: str
+    name: str
+    path: str
+}
+
+priv struct ComposerDir {
+    dir: str
+    name: str
+    path: str
 }
 
 pub fn IosProject.open(root: str) -> IosProject needs { std.sys.Fs } fails { Error } {
@@ -13,19 +26,20 @@ pub fn IosProject.open(root: str) -> IosProject needs { std.sys.Fs } fails { Err
     IosProject { root: root_owned, files }
 }
 
-pub fn ios_icons(root: str, project: Option<str>) -> Vec<str> needs { std.sys.Fs } fails { Error } {
+pub fn ios_icons(root: str, project: Option<str>) -> Vec<IconCandidate> needs { std.sys.Fs } fails { Error } {
     let opened = IosProject.open(root)?
     opened.icons(project)
 }
 
-pub fn IosProject.icons(p: IosProject, project: Option<str>) -> Vec<str> needs { std.sys.Fs } {
+pub fn IosProject.icons(p: IosProject, project: Option<str>) -> Vec<IconCandidate> needs { std.sys.Fs } {
     let known: Set<str> = Set.new()
     for path in p.files.paths {
         known.insert(path.clone())
     }
 
-    // Info.plist values: CFBundleIconName, CFBundleIconFile, CFBundleIconFiles.
+    // Info.plist values: flat keys and CFBundleIcons / CFBundlePrimaryIcon / CFBundleAlternateIcons.
     let plist_names: Vec<str> = []
+    let plist_alternates: Vec<str> = []
     let plist_files: Vec<str> = []
     let plist_dirs: Vec<str> = []
     let plist_raws: Vec<str> = []
@@ -34,13 +48,12 @@ pub fn IosProject.icons(p: IosProject, project: Option<str>) -> Vec<str> needs {
         if plist_index >= 16 { break }
         if !(path == "Info.plist" || path.ends_with("/Info.plist")) { continue }
         plist_index += 1
-        let .Some(text) = p.files.text(path) else { continue }
-        let icons = plist_icons(text)
+        let .Some(bytes) = p.files.bytes(path) else { continue }
+        let icons = plist_icons(bytes)
         plist_files.push(path.clone())
         plist_dirs.push(dir_of(path))
-        if icons.name is .Some(name) {
-            push_unique(mut plist_names, name)
-        }
+        if icons.name is .Some(name) { push_unique(mut plist_names, name) }
+        for alternate in icons.names { push_unique(mut plist_alternates, alternate) }
         for raw in icons.files { push_unique(mut plist_raws, raw) }
         if icons.file is .Some(raw) { push_unique(mut plist_raws, raw) }
     }
@@ -78,7 +91,50 @@ pub fn IosProject.icons(p: IosProject, project: Option<str>) -> Vec<str> needs {
     for name in preferred { push_unique(mut names, name) }
     for name in other { push_unique(mut names, name) }
     for name in plist_names { push_unique(mut names, name) }
+    for name in plist_alternates { push_unique(mut names, name) }
     push_unique(mut names, "AppIcon")
+
+    // Xcode 26 Icon Composer bundles: <dir>/<name>.icon/icon.json. They supersede asset catalogs.
+    let composers: Vec<ComposerDir> = []
+    for path in p.files.paths {
+        if !path.ends_with(".icon/icon.json") { continue }
+        if composers.len() >= 24 { break }
+        let dir = dir_of(path)
+        let name = stem(leaf(trim_slash(dir)))
+        composers.push(ComposerDir { dir, name, path: path.clone() })
+    }
+    let chosen_composer: Option<str> = .None
+    for name in names {
+        for composer in composers {
+            if composer.name == name {
+                chosen_composer = .Some(name.clone())
+                break
+            }
+        }
+        if chosen_composer is .Some(_) { break }
+    }
+    let composer_out: Vec<IconCandidate> = []
+    for composer in composers {
+        let wanted = match chosen_composer {
+            .Some(name) => composer.name == name,
+            .None => composer.name == "AppIcon",
+        }
+        if !wanted { continue }
+        let .Some(text) = p.files.text(composer.path) else { continue }
+        if parse_composer(text, composer.name, composer.dir) is .Some(parsed) {
+            let layers: Vec<str> = []
+            for layer in parsed.layers {
+                if known.contains(layer) { push_unique(mut layers, layer) }
+            }
+            if parsed.fill is .Some(_) || !layers.is_empty() {
+                composer_out.push(IconCandidate.Composer { fill: parsed.fill, layers })
+            }
+        }
+    }
+    if !composer_out.is_empty() {
+        if composer_out.len() > 8 { return composer_out.slice(0, 8) }
+        return composer_out
+    }
 
     // Asset catalogs: <dir>/<name>.appiconset/Contents.json.
     let catalogs: Vec<Catalog> = []
@@ -151,71 +207,15 @@ pub fn IosProject.icons(p: IosProject, project: Option<str>) -> Vec<str> needs {
         }
     }
 
-    if found.len() > 8 { return found.slice(0, 8) }
-    found
-}
-
-priv struct Catalog {
-    dir: str
-    name: str
-    path: str
-}
-
-priv struct PlistIcons {
-    name: Option<str>
-    files: Vec<str>
-    file: Option<str>
-}
-
-priv fn plist_icons(text: str) -> PlistIcons {
-    let name: Option<str> = .None
-    let files: Vec<str> = []
-    let file: Option<str> = .None
-    let .Some(tags) = scan(text) else { return PlistIcons { name, files, file } }
-    let i: u64 = 0
-    while i < tags.len() {
-        if tags[i].kind is .Start && tags[i].name == "key" && i + 1 < tags.len() && tags[i + 1].kind is .Text {
-            let key = tags[i + 1].text.clone()
-            if key == "CFBundleIconName" || key == "CFBundleIconFile" {
-                let j = i + 2
-                while j + 1 < tags.len() {
-                    if tags[j].kind is .Start && tags[j].name == "string" && tags[j + 1].kind is .Text {
-                        let value = tags[j + 1].text.trim().clone()
-                        if key == "CFBundleIconFile" {
-                            file = .Some(value)
-                        } else {
-                            name = .Some(value)
-                        }
-                        break
-                    }
-                    if tags[j].kind is .Start && tags[j].name == "key" { break }
-                    j += 1
-                }
-            } else if key == "CFBundleIconFiles" {
-                let j = i + 2
-                while j < tags.len() && !(tags[j].kind is .Start && tags[j].name == "array") {
-                    if tags[j].kind is .Start && tags[j].name == "key" { break }
-                    j += 1
-                }
-                if j < tags.len() && tags[j].kind is .Start && tags[j].name == "array" {
-                    j += 1
-                    while j < tags.len() {
-                        if tags[j].kind is .End && tags[j].name == "array" { break }
-                        if tags[j].kind is .Start && tags[j].name == "string" && j + 1 < tags.len() && tags[j + 1].kind is .Text {
-                            let value = tags[j + 1].text.trim().clone()
-                            if !value.is_empty() { files.push(value) }
-                        }
-                        j += 1
-                    }
-                }
-            }
-        }
-        i += 1
+    let out: Vec<IconCandidate> = []
+    for path in move found {
+        if out.len() >= 8 { break }
+        out.push(IconCandidate.Raster { path })
     }
-    PlistIcons { name, files, file }
+    out
 }
 
-/// Finds ASSETCATALOG_COMPILER_APPICON_NAME = Name; in a pbxproj.
+/// Finds ASSETCATALOG_COMPILER_APPICON_NAME = Name; in a pbxproj, including conditional keys.
 pub fn setting_names_pbxproj(text: str) -> Vec<str> {
     let out: Vec<str> = []
     let needle = "ASSETCATALOG_COMPILER_APPICON_NAME"
@@ -224,6 +224,11 @@ pub fn setting_names_pbxproj(text: str) -> Vec<str> {
         let found = std.text.find_from(text, needle, at) catch { NotFound => break }
         let i = found + needle.len()
         while i < text.len() && (text.byte(i) == 32 || text.byte(i) == 9) { i += 1 }
+        if i < text.len() && text.byte(i) == 91 {
+            while i < text.len() && text.byte(i) != 93 { i += 1 }
+            if i < text.len() { i += 1 }
+            while i < text.len() && (text.byte(i) == 32 || text.byte(i) == 9) { i += 1 }
+        }
         if i < text.len() && text.byte(i) == 61 {
             i += 1
             while i < text.len() && (text.byte(i) == 32 || text.byte(i) == 9) { i += 1 }
@@ -244,7 +249,7 @@ pub fn setting_names_pbxproj(text: str) -> Vec<str> {
     out
 }
 
-/// Finds ASSETCATALOG_COMPILER_APPICON_NAME = Name lines in an xcconfig.
+/// Finds ASSETCATALOG_COMPILER_APPICON_NAME = Name lines in an xcconfig, with optional condition.
 pub fn setting_names_xcconfig(text: str) -> Vec<str> {
     let out: Vec<str> = []
     let key = "ASSETCATALOG_COMPILER_APPICON_NAME"
@@ -252,9 +257,16 @@ pub fn setting_names_xcconfig(text: str) -> Vec<str> {
         let line = raw.trim()
         if !line.starts_with(key) { continue }
         let rest = line[key.len()..line.len()].trim()
-        if !rest.starts_with("=") { continue }
-        let value = rest[1..rest.len()].trim().clone()
-        if value.ends_with(";") { value = value[0..value.len() - 1].trim().clone() }
+        let after_condition = if rest.starts_with("[") {
+            let close = std.text.find(rest, "]") catch { NotFound => continue }
+            rest[close + 1..rest.len()].trim()
+        } else {
+            rest
+        }
+        if !after_condition.starts_with("=") { continue }
+        let mut_value = after_condition[1..after_condition.len()].trim().clone()
+        let comment = std.text.find(mut_value, "//") catch { NotFound => mut_value.len() }
+        let value = mut_value[0..comment].trim().clone()
         if value.is_empty() { continue }
         push_unique(mut out, value)
     }
@@ -343,7 +355,6 @@ pub fn catalog_paths(text: str) -> Vec<str> {
             i += 1
         }
         if best_score < 0 { break }
-        // Avoid adding the same index twice when best_score ties at 0.
         let duplicate = used[best]
         used[best] = true
         if !duplicate {

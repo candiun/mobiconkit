@@ -1,0 +1,176 @@
+/// Xcode 26 Icon Composer bundles: <Name>.icon/icon.json + Assets/*.
+namespace mobiconkit
+
+pub struct ComposerIcon {
+    pub name: str
+    pub fill: Option<str>
+    pub layers: Vec<str>
+    pub dir: str
+}
+
+/// Parses one icon.json. `dir` is the `.icon/` prefix, including its trailing slash.
+pub fn parse_composer(text: str, name: str, dir: str) -> Option<ComposerIcon> {
+    let doc = std.json.decode<std.json.Value>(text) catch { std.json.Bad { .. } => return .None }
+    let fill = composer_fill(doc)
+    let layers: Vec<str> = []
+    if obj_get(doc, "groups") is .Some(groups) {
+        if groups is .List { items } {
+            for group in items.view_of() {
+                if obj_get(group, "layers") is .Some(list) {
+                    if list is .List { items: layers_list } {
+                        for layer in layers_list.view_of() {
+                            let hidden = match obj_get(layer, "hidden") {
+                                .Some(.Bool { value }) => value,
+                                _ => false,
+                            }
+                            if hidden { continue }
+                            let image_name: Option<str> = .None
+                            if obj_get(layer, "image-name") is .Some(.Str { value }) { image_name = .Some(value) }
+                            if image_name is .None {
+                                if obj_get(layer, "image-name-specializations") is .Some(.List { items: specs }) {
+                                    for spec in specs.view_of() {
+                                        let is_default = match obj_get(spec, "appearance") {
+                                            .Some(.Str { value }) => value == "light" || value == "default",
+                                            _ => true,
+                                        }
+                                        if is_default {
+                                            if obj_get(spec, "value") is .Some(.Str { value }) {
+                                                image_name = .Some(value)
+                                                break
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if image_name is .Some(file) {
+                                if !file.is_empty() {
+                                    push_unique(mut layers, "${dir}Assets/${file}")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if fill is .None && layers.is_empty() { return .None }
+    .Some(ComposerIcon { name: name.clone(), fill, layers, dir: dir.clone() })
+}
+
+priv fn composer_fill(doc: std.json.Value) -> Option<str> {
+    if obj_get(doc, "fill") is .Some(value) {
+        if fill_from_value(value) is .Some(css) { return .Some(css) }
+    }
+    if obj_get(doc, "fill-specializations") is .Some(.List { items }) {
+        for spec in items.view_of() {
+            let is_default = match obj_get(spec, "appearance") {
+                .Some(.Str { value }) => value == "light" || value == "default",
+                _ => true,
+            }
+            if is_default {
+                if obj_get(spec, "value") is .Some(value) {
+                    if fill_from_value(value) is .Some(css) { return .Some(css) }
+                }
+            }
+        }
+    }
+    .None
+}
+
+priv fn fill_from_value(value: std.json.Value) -> Option<str> {
+    match value {
+        .Str { value: text } => {
+            if text == "automatic" { return .None }
+            composer_color(text)
+        },
+        .Object { .. } => {
+            if obj_get(value, "solid") is .Some(.Str { value: raw }) {
+                return composer_color(raw)
+            }
+            if obj_get(value, "automatic-gradient") is .Some(.Str { value: raw }) {
+                return composer_color(raw)
+            }
+            if obj_get(value, "linear-gradient") is .Some(.List { items }) {
+                if items.len() > 0 {
+                    if items[0] is .Str { value: raw } { return composer_color(raw) }
+                }
+            }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+/// extended-srgb:r,g,b,a, display-p3:r,g,b,a, extended-gray:white,a -> #rrggbbaa.
+pub fn composer_color(raw: str) -> Option<str> {
+    let value = raw.trim().clone()
+    let colon = std.text.find(value, ":") catch { NotFound => return .None }
+    let space = value[0..colon].clone()
+    let tail = value[colon + 1..value.len()].clone()
+    let parts = tail.split(",")
+    let out = "#"
+    if space == "extended-srgb" || space == "display-p3" {
+        if parts.len() != 4 { return .None }
+        let r = component(parts[0])
+        let g = component(parts[1])
+        let b = component(parts[2])
+        let a = component(parts[3])
+        if r is .Some(rv) {
+            if g is .Some(gv) {
+                if b is .Some(bv) {
+                    if a is .Some(av) {
+                        out.push(hex_byte(rv))
+                        out.push(hex_byte(gv))
+                        out.push(hex_byte(bv))
+                        out.push(hex_byte(av))
+                        return .Some(out)
+                    }
+                }
+            }
+        }
+        return .None
+    }
+    if space == "extended-gray" {
+        if parts.len() != 2 { return .None }
+        let w = component(parts[0])
+        let a = component(parts[1])
+        if w is .Some(wv) {
+            if a is .Some(av) {
+                out.push(hex_byte(wv))
+                out.push(hex_byte(wv))
+                out.push(hex_byte(wv))
+                out.push(hex_byte(av))
+                return .Some(out)
+            }
+        }
+    }
+    .None
+}
+
+priv fn component(raw: str) -> Option<u8> {
+    let value = std.num.parse_f64(raw.trim()) catch { std.Malformed { .. } => return .None }
+    if value < 0.0 { return .Some(0) }
+    if value > 1.0 { return .Some(255) }
+    .Some((value * 255.0 + 0.5).to_i64().to_u8())
+}
+
+priv fn hex_byte(value: u8) -> str {
+    let digits = "0123456789abcdef"
+    let hi = (value.to_u64() / 16) % 16
+    let lo = value.to_u64() % 16
+    "${digits[hi..hi + 1]}${digits[lo..lo + 1]}".clone()
+}
+
+priv fn obj_get(value: std.json.Value, key: str) -> Option<std.json.Value> {
+    match value {
+        .Object { keys, values } => {
+            let i: u64 = 0
+            while i < keys.len() && i < values.len() {
+                if keys[i] == key { return .Some(values[i].clone()) }
+                i += 1
+            }
+            .None
+        },
+        _ => .None,
+    }
+}

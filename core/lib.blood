@@ -4,6 +4,12 @@ namespace mobiconkit
 /// A failure from open, or a missing or unreadable project.
 pub struct Error { pub message: str }
 
+/// Caps for project walking and metadata reads, matching FruitFactory's icon pipeline.
+pub const MAX_FILES: u64 = 50_000
+pub const MAX_DEPTH: u64 = 32
+pub const MAX_METADATA_BYTES: u64 = 1_048_576
+pub const MAX_BITMAP_BYTES: u64 = 8_388_608
+
 /// Files of one project, relative to its root. Never host paths, so the same
 /// result can be compared between two machines or commits.
 pub struct Files {
@@ -13,21 +19,50 @@ pub struct Files {
 
 priv const SKIP_DIRS: [str; 6] = [".git", "node_modules", "Pods", "build", ".gradle", "DerivedData"]
 
-/// Lists every file under `root`, skipping generated and dependency folders.
+/// Lists every ordinary file under `root`, skipping generated folders, symlinks and
+/// projects over `MAX_FILES` files or `MAX_DEPTH` levels.
 pub fn Files.open(root: str) -> Files needs { std.sys.Fs } fails { Error } {
     let clean = trim_slash(root)
     let paths: Vec<str> = []
-    walk(clean, "", mut paths)?
+    walk(clean, "", 0, mut paths)?
     Files { root: clean, paths }
 }
 
-/// Reads one file of the project as UTF-8 text, or returns None when it is missing or binary.
-pub fn Files.text(files: Files, rel: str) -> Option<str> needs { std.sys.Fs } {
-    let full = if files.root.is_empty() || files.root == "." { rel.clone() } else { "${files.root}/$rel" }
-    let text = std.sys.Fs.read_text(full) catch {
-        std.sys.IoError { .. } | std.Malformed { .. } => return .None,
+/// Builds a project file index from a caller-provided list, such as `git ls-tree` output.
+/// Paths stay relative to `root`; no disk walk is done.
+pub fn Files.open_paths(root: str, paths: Vec<str>) -> Files {
+    let clean = trim_slash(root)
+    let kept: Vec<str> = []
+    let i: u64 = 0
+    while i < paths.len() && i < MAX_FILES {
+        kept.push(paths[i].clone())
+        i += 1
     }
+    Files { root: clean, paths: kept }
+}
+
+priv fn full_path(root: str, rel: str) -> str {
+    if root.is_empty() || root == "." { rel.clone() } else { "${root}/$rel" }
+}
+
+/// Reads one file of the project as UTF-8 text, bounded by `MAX_METADATA_BYTES`.
+/// Returns None when it is missing, too large, symlinked or not UTF-8.
+pub fn Files.text(files: Files, rel: str) -> Option<str> needs { std.sys.Fs } {
+    let full = full_path(files.root, rel)
+    let data = std.sys.Fs.read_regular_bounded(full, MAX_METADATA_BYTES) catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    let text = data.to_str() catch { std.Malformed { .. } => return .None }
     .Some(text)
+}
+
+/// Reads one file of the project as bytes, bounded by `MAX_BITMAP_BYTES`.
+pub fn Files.bytes(files: Files, rel: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let full = full_path(files.root, rel)
+    let data = std.sys.Fs.read_regular_bounded(full, MAX_BITMAP_BYTES) catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    .Some(std.bytes.Bytes.into_vec(data))
 }
 
 pub fn Files.has(files: Files, rel: str) -> bool {
@@ -37,7 +72,10 @@ pub fn Files.has(files: Files, rel: str) -> bool {
     false
 }
 
-priv fn walk(root: str, rel: str, mut out: Vec<str>) needs { std.sys.Fs } fails { Error } {
+priv fn walk(root: str, rel: str, depth: u64, mut out: Vec<str>) needs { std.sys.Fs } fails { Error } {
+    if depth > MAX_DEPTH {
+        fail Error { message: "project is nested deeper than $MAX_DEPTH folders" }
+    }
     let dir = if rel.is_empty() { root.clone() } else { "${root}/${rel}" }
     let entries = std.sys.Fs.list(dir) catch {
         std.sys.IoError { .. } => fail Error { message: "cannot list $dir" },
@@ -50,8 +88,11 @@ priv fn walk(root: str, rel: str, mut out: Vec<str>) needs { std.sys.Fs } fails 
                 if entry.name == name { skip = true }
             }
             if skip { continue }
-            walk(root, path, mut out)?
-        } else {
+            walk(root, path, depth + 1, mut out)?
+        } else if entry.kind is std.sys.FileKind.File {
+            if out.len() >= MAX_FILES {
+                fail Error { message: "project has more than $MAX_FILES files" }
+            }
             out.push(path)
         }
     }

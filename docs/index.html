@@ -76,7 +76,7 @@ JSON for scripts, Bun/Node processes or Blood programs.</p>
 <h2 id="install">Install</h2>
 <p>Blood is pre-alpha; this workspace pins toolchain 0.0.28.</p>
 <pre><code># library
-blood pkg add github:candiun/mobiconkit@v0.1.0 --path core --name mobiconkit --caps Fs
+blood pkg add github:candiun/mobiconkit@v0.2.0 --path core --name mobiconkit --caps Fs
 
 # CLI
 git clone https://github.com/candiun/mobiconkit
@@ -89,6 +89,8 @@ blood build mobiconkit_cli.main --release -o mobiconkit
 <pre><code>mobiconkit android &lt;project&gt; [--variant &lt;name&gt;] [--module &lt;name&gt;]
 mobiconkit ios &lt;project&gt; [--project &lt;xcode-project-path&gt;]
 mobiconkit all &lt;project&gt; [options for both]
+mobiconkit app &lt;path.app&gt;
+mobiconkit apk &lt;file.apk&gt; [--out &lt;dir&gt;]
 mobiconkit --version
 mobiconkit --help</code></pre>
 <ul>
@@ -173,12 +175,14 @@ pub fn example() needs { std.sys.Fs } fails { mobiconkit.Error } {
 <h2>What it resolves</h2>
 <ul>
   <li><strong>Android:</strong> <code>android:icon</code>/<code>roundIcon</code>, variant source sets, density order, colors, adaptive icons, <code>bitmap</code>/<code>inset</code>/<code>shape</code> and vector drawables with gradients and group transforms.</li>
-  <li><strong>iOS:</strong> <code>ASSETCATALOG_COMPILER_APPICON_NAME</code> in pbxproj and xcconfig, <code>.appiconset/Contents.json</code> ranking, XML <code>Info.plist</code> icon names and <code>@2x</code>/<code>~</code> variants.</li>
+  <li><strong>iOS:</strong> <code>ASSETCATALOG_COMPILER_APPICON_NAME</code> in pbxproj and xcconfig, Xcode 26 Icon Composer <code>.icon</code> bundles, <code>.appiconset/Contents.json</code> ranking, XML or binary <code>Info.plist</code> with nested <code>CFBundleIcons</code>/alternates and <code>@2x</code>/<code>~</code> variants.</li>
+  <li><strong>Built artifacts:</strong> <code>app</code> reads a built <code>.app</code> bundle's Info.plist and loose icons; <code>apk</code> uses <code>aapt2 dump badging</code> and <code>unzip</code> to extract the highest-density raster.</li>
 </ul>
 
 <h2>Limits</h2>
 <ul>
-  <li>Project sources only. Binary <code>Info.plist</code> files and compiled APK/AAB resource tables are not read.</li>
+  <li>Source commands read project files only. <code>app</code> reads binary/XML Info.plist and loose icons, not <code>Assets.car</code>. <code>apk</code> needs <code>aapt2</code> and <code>unzip</code>, and skips adaptive XML entries.</li>
+  <li>Project walks are bounded: 50,000 files, 32 levels, 1 MiB metadata, 8 MiB bitmaps; <code>Files.open_paths</code> accepts a caller-supplied list.</li>
   <li>Android reads the highest-density XML resource for a name; qualifiers beyond density and source sets are not modeled.</li>
   <li>Theme attributes and nested vector references are not resolved.</li>
   <li>iOS does not decode or check bitmap dimensions.</li>

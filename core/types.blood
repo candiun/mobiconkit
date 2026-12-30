@@ -39,9 +39,10 @@ pub enum Layer {
     Vector { vector: Vector }
 }
 
-/// A complete icon bitmap, or two adaptive layers. Mirrors `IconCandidate`
-/// used by FruitFeast, without depending on any host language.
+/// A complete icon bitmap, adaptive layers (including Android 13+ monochrome),
+/// or an Xcode 26 Icon Composer bundle preview.
 pub enum IconCandidate {
     Raster { path: str }
-    Adaptive { background: Layer, foreground: Layer }
+    Adaptive { background: Layer, foreground: Layer, monochrome: Option<Layer> }
+    Composer { fill: Option<str>, layers: Vec<str> }
 }

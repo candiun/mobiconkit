@@ -276,22 +276,34 @@ pub fn parse_colors(text: str) -> Vec<(str, str)> {
     out
 }
 
-/// Reads background/foreground references from an <adaptive-icon> file.
-pub fn adaptive_refs(text: str) -> Option<(str, str)> {
+pub struct AdaptiveRefs {
+    pub background: str
+    pub foreground: str
+    pub monochrome: Option<str>
+}
+
+/// Reads background, foreground and monochrome references from an <adaptive-icon> file.
+pub fn adaptive_refs(text: str) -> Option<AdaptiveRefs> {
     let .Some(tags) = scan(text) else { return .None }
     let background: Option<str> = .None
     let foreground: Option<str> = .None
+    let monochrome: Option<str> = .None
     let inside: i64 = 0
     for tag in tags {
         if tag.kind is .End {
-            if tag.name == "background" || tag.name == "foreground" { inside = 0 }
+            if tag.name == "background" || tag.name == "foreground" || tag.name == "monochrome" { inside = 0 }
             continue
         }
         if tag.kind is .Text { continue }
-        if tag.name == "background" || tag.name == "foreground" {
-            let target: i64 = if tag.name == "background" { 1 } else { 2 }
+        if tag.name == "background" || tag.name == "foreground" || tag.name == "monochrome" {
+            let target: i64 =
+                if tag.name == "background" { 1 }
+                else if tag.name == "foreground" { 2 }
+                else { 3 }
             if attr(tag, "drawable") is .Some(v) {
-                if target == 1 { background = .Some(v) } else { foreground = .Some(v) }
+                if target == 1 { background = .Some(v) }
+                else if target == 2 { foreground = .Some(v) }
+                else { monochrome = .Some(v) }
                 inside = 0
             } else {
                 inside = if tag.kind is .Empty { 0 } else { target }
@@ -305,10 +317,11 @@ pub fn adaptive_refs(text: str) -> Option<(str, str)> {
         if value is .Some(found) {
             if inside == 1 && background is .None { background = .Some(found) }
             else if inside == 2 && foreground is .None { foreground = .Some(found) }
+            else if inside == 3 && monochrome is .None { monochrome = .Some(found) }
         }
     }
     match (background, foreground) {
-        (.Some(bg), .Some(fg)) => .Some((bg, fg)),
+        (.Some(bg), .Some(fg)) => .Some(AdaptiveRefs { background: bg, foreground: fg, monochrome }),
         _ => .None,
     }
 }
@@ -670,12 +683,14 @@ priv fn resolve_reference(lookup: Lookup, reference: str, mut candidates: Vec<Ic
     let .Some(parsed) = resource_ref(reference) else { return }
     if find_file(lookup.paths, lookup.module, lookup.sets, parsed.kind, parsed.name, ["xml"]) is .Some(path) {
         if text_of(lookup, path) is .Some(text) {
-            if adaptive_refs(text) is .Some(pair) {
-                let background = resolve_layer(lookup, pair.0, 0)
-                let foreground = resolve_layer(lookup, pair.1, 0)
+            if adaptive_refs(text) is .Some(refs) {
+                let background = resolve_layer(lookup, refs.background, 0)
+                let foreground = resolve_layer(lookup, refs.foreground, 0)
+                let monochrome: Option<Layer> =
+                    if refs.monochrome is .Some(raw) { resolve_layer(lookup, raw, 0) } else { .None }
                 if background is .Some(bg) {
                     if foreground is .Some(fg) {
-                        add_candidate(mut candidates, mut keys, IconCandidate.Adaptive { background: bg, foreground: fg })
+                        add_candidate(mut candidates, mut keys, IconCandidate.Adaptive { background: bg, foreground: fg, monochrome })
                     }
                 }
             }

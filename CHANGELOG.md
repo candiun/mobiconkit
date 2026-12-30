@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.0
+
+- iOS reads Xcode 26 Icon Composer bundles (`<Name>.icon/icon.json` + Assets): background fill
+  and ordered layer images.
+- iOS reads binary and XML `Info.plist` files, `CFBundleIcons`/`CFBundlePrimaryIcon`,
+  device-specific keys, and `CFBundleAlternateIcons`; conditional build settings are parsed.
+- Android adaptive icons include optional `<monochrome>` layers in JSON.
+- Built-artifact extraction: `mobiconkit app <path.app>` reads a built bundle's Info.plist and
+  loose icons; `mobiconkit apk <file.apk> [--out <dir>]` uses `aapt2 dump badging` and extracts the
+  chosen raster. Library helpers `app_bundle_icons`, `badging_icons`, `choose_badging_raster`.
+- Bounded project reads: 50,000 files, 32 folder levels, 1 MiB metadata, 8 MiB bitmaps;
+  symlinks skipped. `Files.open_paths` accepts a caller-provided file list (for example a git tree).
+- CLI gains `--out`, version 0.2.0, and the `Process` capability for `apk`.
+
 ## 0.1.0
 
 - Android launcher icon extraction from Gradle sources: manifest `icon`/`roundIcon`, source sets
