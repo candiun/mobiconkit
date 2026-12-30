@@ -2,6 +2,7 @@
 
 ## 0.2.0
 
+- Documentation site has a Blood-style look, with a drop and Windows shortcut icon, and covers the 0.2.0 features.
 - iOS reads Xcode 26 Icon Composer bundles (`<Name>.icon/icon.json` + Assets): background fill
   and ordered layer images.
 - iOS reads binary and XML `Info.plist` files, `CFBundleIcons`/`CFBundlePrimaryIcon`,

@@ -1,107 +1,185 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mobiconkit: app icon candidates for Android and iOS, in Blood</title>
 <meta name="description" content="Find launcher icon candidates in Android Gradle and iOS Xcode projects without running Gradle, Xcode or aapt. A pure Blood library and CLI.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#b3232a">
+<meta property="og:title" content="mobiconkit: app icon candidates for Android and iOS, in Blood">
+<meta property="og:description" content="Find launcher icon candidates in Android Gradle and iOS Xcode projects without running Gradle, Xcode or aapt.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://mobiconkit.bloodpkgs.org/">
 <style>
   :root {
     color-scheme: light dark;
-    --bg: #ffffff;
-    --fg: #16151a;
-    --muted: #5c5a66;
-    --border: #dfdde5;
-    --surface: #f6f5f8;
-    --accent: #b3122f;
-    --code: #f1eff4;
+    --paper: #f7f3ec;
+    --ink: #1c1a17;
+    --muted: #6f6a61;
+    --blood: #b3232a;
+    --blood-soft: #e8c9c4;
+    --line: #ddd3c4;
+    --panel: #fffdf8;
+    --code-bg: #211d1a;
+    --code-ink: #f0e7da;
+    --serif: Georgia, "Iowan Old Style", "Times New Roman", serif;
+    --sans: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #121116;
-      --fg: #eeecf2;
-      --muted: #a5a2b0;
-      --border: #2c2a34;
-      --surface: #191820;
-      --accent: #ff5c78;
-      --code: #1d1c25;
+      --paper: #16130f;
+      --ink: #ece5d8;
+      --muted: #a39a8b;
+      --blood: #e5484d;
+      --blood-soft: #5a2b2e;
+      --line: #332c24;
+      --panel: #1d1915;
+      --code-bg: #100d0a;
+      --code-ink: #f0e7da;
     }
   }
   * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--fg);
-    font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16.5px/1.7 var(--sans); }
+  ::selection { background: var(--blood); color: #fff; }
+  a { color: var(--blood); text-decoration: none; border-bottom: 1px solid var(--blood-soft); }
+  a:hover { border-bottom-color: var(--blood); }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 0 24px; }
+
+  header { border-bottom: 1px solid var(--line); }
+  .bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 16px; padding: 16px 0; font-family: var(--mono); font-size: 13px; }
+  .brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; letter-spacing: .04em; color: var(--ink); border: none; }
+  .brand img { width: 24px; height: 24px; border-radius: 6px; }
+  .brand i { color: var(--blood); font-style: normal; }
+  nav { display: flex; flex-wrap: wrap; gap: 18px; }
+  nav a { color: var(--muted); border: none; }
+  nav a:hover { color: var(--blood); }
+
+  .hero { position: relative; padding: 64px 0 44px; overflow: hidden; }
+  .hero svg.vessels { position: absolute; right: -70px; top: 0; height: 100%; width: 340px; opacity: .45; pointer-events: none; }
+  .hero-grid { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 32px; align-items: center; }
+  .kicker { font-family: var(--mono); font-size: 12.5px; letter-spacing: .18em; text-transform: uppercase; color: var(--blood); margin: 0 0 14px; }
+  h1 { font-family: var(--serif); font-weight: 400; font-size: clamp(44px, 7.6vw, 78px); line-height: 1.02; margin: 0; letter-spacing: -.015em; }
+  h1 em { font-style: italic; color: var(--blood); }
+  .lede { font-size: 19.5px; line-height: 1.55; max-width: 34em; margin: 24px 0 0; }
+  .lede b { font-weight: 600; }
+  .mark { width: 200px; height: 200px; display: block; }
+  .facts { position: relative; display: flex; flex-wrap: wrap; gap: 0; margin: 36px 0 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .fact { padding: 12px 22px 12px 0; margin-right: 22px; }
+  .fact .n { font-family: var(--serif); font-size: 25px; display: block; line-height: 1.15; }
+  .fact .l { font-family: var(--mono); font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+
+  section { padding: 46px 0 8px; }
+  h2 { font-family: var(--serif); font-weight: 400; font-size: 32px; line-height: 1.15; margin: 0 0 10px; }
+  h2 .no { font-family: var(--mono); font-size: 13px; color: var(--blood); vertical-align: super; margin-right: 10px; letter-spacing: .1em; }
+  h3 { font-family: var(--serif); font-weight: 400; font-size: 22px; margin: 26px 0 8px; }
+  .sub { color: var(--muted); margin: 0 0 18px; max-width: 42em; }
+  p { margin: 12px 0; max-width: 46em; }
+  ul { margin: 12px 0; padding-left: 1.25em; max-width: 48em; }
+  li { margin: 6px 0; }
+  li::marker { color: var(--blood); }
+  code { font-family: var(--mono); font-size: .88em; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; overflow-wrap: anywhere; }
+  pre { background: var(--code-bg); color: var(--code-ink); border-radius: 8px; padding: 18px 20px; overflow-x: auto; font: 13.5px/1.75 var(--mono); margin: 16px 0; }
+  pre code { background: none; border: none; padding: 0; color: inherit; font-size: inherit; overflow-wrap: normal; }
+  pre .c { color: #9b8f7d; }
+  pre .r { color: #ff8f93; }
+  .note { border-left: 3px solid var(--blood); padding: 4px 0 4px 18px; margin: 26px 0; color: var(--ink); }
+  .note p { margin: 6px 0; color: var(--muted); }
+  footer { margin-top: 68px; border-top: 1px solid var(--line); padding: 26px 0 56px; color: var(--muted); font-size: 14px; }
+  footer .sig { font-family: var(--serif); font-style: italic; font-size: 17px; color: var(--ink); margin: 0 0 8px; }
+  @media (max-width: 720px) {
+    .hero { padding: 44px 0 32px; }
+    .hero-grid { grid-template-columns: minmax(0, 1fr); }
+    .hero-grid > * { min-width: 0; }
+    .mark { width: 112px; height: 112px; order: -1; }
+    .hero svg.vessels { opacity: .22; right: -140px; }
+    .fact { padding-right: 16px; margin-right: 16px; }
   }
-  main { max-width: 820px; margin: 0 auto; padding: 48px 24px 80px; }
-  header { border-bottom: 1px solid var(--border); padding-bottom: 24px; margin-bottom: 32px; }
-  h1 { font-size: 2.1rem; line-height: 1.15; margin: 0 0 8px; letter-spacing: -0.02em; }
-  h2 { font-size: 1.3rem; margin: 40px 0 12px; }
-  h3 { font-size: 1.05rem; margin: 24px 0 8px; }
-  p, li { color: var(--fg); }
-  .lead { font-size: 1.1rem; color: var(--muted); margin: 0; }
-  a { color: var(--accent); }
-  nav { margin-top: 16px; display: flex; gap: 16px; flex-wrap: wrap; }
-  nav a { text-decoration: none; font-weight: 600; }
-  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
-  code { background: var(--code); padding: 0.1em 0.35em; border-radius: 4px; }
-  pre { background: var(--code); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; overflow-x: auto; line-height: 1.5; }
-  pre code { background: none; padding: 0; }
-  table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 0.95rem; }
-  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
-  th { color: var(--muted); font-weight: 600; }
-  .note { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; color: var(--muted); }
-  footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.9rem; }
 </style>
 </head>
 <body>
-<main>
-<header>
-  <h1>mobiconkit</h1>
-  <p class="lead">App icon candidates for Android and iOS projects, in pure Blood.</p>
+<header><div class="wrap bar">
+  <a class="brand" href="#"><img src="favicon.svg" alt="" width="24" height="24"><span>mobiconkit<i>.</i>bloodpkgs<i>.</i>org</span></a>
   <nav>
-    <a href="https://github.com/candiun/mobiconkit">GitHub</a>
-    <a href="https://github.com/anomalyco/blood">Blood language</a>
-    <a href="#install">Install</a>
-    <a href="#json">JSON</a>
-    <a href="#library">Library</a>
+    <a href="#install">install</a>
+    <a href="#cli">cli</a>
+    <a href="#json">json</a>
+    <a href="#library">library</a>
+    <a href="https://github.com/candiun/mobiconkit">github</a>
   </nav>
-</header>
+</div></header>
 
-<p>Given a project folder, mobiconkit finds the icon a launcher would show without running Gradle,
-Xcode or aapt. It reads project sources, returns paths relative to the project root, and prints
-JSON for scripts, Bun/Node processes or Blood programs.</p>
+<div class="wrap">
+  <div class="hero">
+    <svg class="vessels" viewBox="0 0 340 420" fill="none" aria-hidden="true">
+      <path d="M340 28 C 280 58, 240 92, 218 148 C 198 200, 204 250, 172 308 C 150 350, 112 382, 46 404" stroke="var(--blood)" stroke-width="2.2"/>
+      <path d="M218 148 C 180 136, 144 146, 106 182" stroke="var(--blood)" stroke-width="1.4"/>
+      <path d="M106 182 C 80 204, 66 234, 64 270" stroke="var(--blood)" stroke-width="1"/>
+      <path d="M172 308 C 138 298, 104 306, 72 332" stroke="var(--blood)" stroke-width="1.2"/>
+      <path d="M270 78 C 242 68, 212 72, 188 92" stroke="var(--blood)" stroke-width="1.1"/>
+      <rect x="92" y="166" width="28" height="28" rx="7" fill="var(--paper)" stroke="var(--blood)" stroke-width="1.5"/>
+      <rect x="156" y="124" width="20" height="20" rx="5" fill="var(--blood)" opacity=".8"/>
+      <rect x="152" y="292" width="24" height="24" rx="6" fill="var(--paper)" stroke="var(--blood)" stroke-width="1.4"/>
+      <circle cx="242" cy="88" r="3.4" fill="var(--blood)"/>
+      <circle cx="80" cy="194" r="2.6" fill="var(--blood)"/>
+      <circle cx="62" cy="282" r="3" fill="var(--blood)"/>
+    </svg>
+    <div class="hero-grid">
+      <div>
+        <p class="kicker">App icon candidates · Blood</p>
+        <h1>Know the launcher icon <em>before</em> you build.</h1>
+        <p class="lede">mobiconkit finds the icon a launcher would show without running Gradle,
+        Xcode or aapt. It reads project sources, returns paths relative to the project root, and
+        prints JSON for scripts, Bun/Node processes or Blood programs, in pure
+        <a href="https://blood-lang.org">Blood</a>.</p>
+      </div>
+      <img class="mark" src="favicon.svg" alt="" width="200" height="200">
+    </div>
+    <div class="facts">
+      <div class="fact"><span class="n">v0.2.0</span><span class="l">release</span></div>
+      <div class="fact"><span class="n">0</span><span class="l">Gradle or Xcode runs</span></div>
+      <div class="fact"><span class="n">20</span><span class="l">tests</span></div>
+      <div class="fact"><span class="n">MIT</span><span class="l">license</span></div>
+    </div>
+  </div>
 
-<h2 id="install">Install</h2>
-<p>Blood is pre-alpha; this workspace pins toolchain 0.0.28.</p>
-<pre><code># library
-blood pkg add github:candiun/mobiconkit@v0.2.0 --path core --name mobiconkit --caps Fs
+  <section id="install">
+    <h2><span class="no">01</span>Install</h2>
+    <p class="sub">Use it as a Blood library, or build the CLI. Blood is pre-alpha; this workspace
+    pins toolchain 0.0.28.</p>
+    <pre><code><span class="c"># library</span>
+blood pkg add <span class="r">github:candiun/mobiconkit@v0.2.0</span> --path core --name mobiconkit --caps Fs
 
-# CLI
+<span class="c"># CLI</span>
 git clone https://github.com/candiun/mobiconkit
 cd mobiconkit
 blood build mobiconkit_cli.main --release -o mobiconkit
 ./mobiconkit --help</code></pre>
-<p>A macOS arm64 binary is attached to <a href="https://github.com/candiun/mobiconkit/releases">releases</a>.</p>
+    <p>A macOS arm64 binary is attached to <a href="https://github.com/candiun/mobiconkit/releases">releases</a>.</p>
+  </section>
 
-<h2>CLI</h2>
-<pre><code>mobiconkit android &lt;project&gt; [--variant &lt;name&gt;] [--module &lt;name&gt;]
+  <section id="cli">
+    <h2><span class="no">02</span>CLI</h2>
+    <p class="sub">One binary, JSON on stdout. Source commands read files only.</p>
+    <pre><code>mobiconkit android &lt;project&gt; [--variant &lt;name&gt;] [--module &lt;name&gt;]
 mobiconkit ios &lt;project&gt; [--project &lt;xcode-project-path&gt;]
 mobiconkit all &lt;project&gt; [options for both]
 mobiconkit app &lt;path.app&gt;
 mobiconkit apk &lt;file.apk&gt; [--out &lt;dir&gt;]
 mobiconkit --version
 mobiconkit --help</code></pre>
-<ul>
-  <li><code>--variant</code> orders Android source sets like Gradle (<code>freeRelease</code> tries <code>freeRelease</code>, <code>free</code>, <code>release</code>, <code>main</code>).</li>
-  <li><code>--module</code> picks a Gradle module such as <code>app</code> or <code>feature/login</code>; the default is the first module using <code>com.android.application</code>.</li>
-  <li><code>--project</code> prefers one Xcode project folder when several set an app icon name.</li>
-</ul>
-<p>Output is JSON on stdout. Errors go to stderr with exit status 1, bad usage exits 2.</p>
+    <ul>
+      <li><code>--variant</code> orders Android source sets like Gradle (<code>freeRelease</code> tries <code>freeRelease</code>, <code>free</code>, <code>release</code>, <code>main</code>).</li>
+      <li><code>--module</code> picks a Gradle module such as <code>app</code> or <code>feature/login</code>; the default is the first module using <code>com.android.application</code>.</li>
+      <li><code>--project</code> prefers one Xcode project folder when several set an app icon name.</li>
+      <li><code>--out</code> extracts the chosen raster icon from an APK into this folder.</li>
+    </ul>
+    <p>Output is JSON on stdout. Errors go to stderr with exit status 1, bad usage exits 2.</p>
 
-<h3>Android example</h3>
-<pre><code>$ mobiconkit android fixtures/android-app
+    <h3>Android example</h3>
+    <pre><code>$ mobiconkit android fixtures/android-app
 {
   "platform": "android",
   "root": "fixtures/android-app",
@@ -125,8 +203,8 @@ mobiconkit --help</code></pre>
   ]
 }</code></pre>
 
-<h3>iOS example</h3>
-<pre><code>$ mobiconkit ios fixtures/ios-app
+    <h3>iOS example</h3>
+    <pre><code>$ mobiconkit ios fixtures/ios-app
 {
   "platform": "ios",
   "root": "fixtures/ios-app",
@@ -136,26 +214,37 @@ mobiconkit --help</code></pre>
     "ios/App/Assets.xcassets/AppIcon.appiconset/icon-60@2x.png"
   ]
 }</code></pre>
+  </section>
 
-<h2 id="json">JSON format</h2>
-<p>Android <code>icons</code> items are an icon candidate:</p>
-<ul>
-  <li>a string: raster path relative to the project root, or</li>
-  <li><code>{ "background": Layer, "foreground": Layer }</code>.</li>
-</ul>
-<p>A layer is a string (CSS color <code>#rrggbbaa</code> or raster path) or a vector
-<code>{ width, height, paths }</code>. Vector paths carry <code>d</code>, optional
-<code>fill</code>/<code>stroke</code> (CSS color or gradient), <code>strokeWidth</code>,
-<code>fillAlpha</code>, <code>strokeAlpha</code>, <code>strokeLineCap</code>,
-<code>strokeLineJoin</code>, <code>fillRule</code> and <code>transform</code>.</p>
-<p>Gradients have <code>type: "linear"</code> with <code>x1</code>, <code>y1</code>, <code>x2</code>,
-<code>y2</code>, or <code>type: "radial"</code> with <code>cx</code>, <code>cy</code>,
-<code>radius</code>, and <code>stops</code> of <code>{ offset, color }</code>.</p>
-<p>iOS <code>icons</code> is a ranked list of raster paths, best first, at most 8. All paths are
-relative to the project root, never host paths.</p>
+  <section id="json">
+    <h2><span class="no">03</span>JSON format</h2>
+    <p class="sub">Small, stable shapes that serialize straight to JSON.</p>
+    <p>Android <code>icons</code> items are an icon candidate:</p>
+    <ul>
+      <li>a string: raster path relative to the project root, or</li>
+      <li><code>{ "background": Layer, "foreground": Layer }</code>.</li>
+    </ul>
+    <p>A layer is a string (CSS color <code>#rrggbbaa</code> or raster path) or a vector
+    <code>{ width, height, paths }</code>. Vector paths carry <code>d</code>, optional
+    <code>fill</code>/<code>stroke</code> (CSS color or gradient), <code>strokeWidth</code>,
+    <code>fillAlpha</code>, <code>strokeAlpha</code>, <code>strokeLineCap</code>,
+    <code>strokeLineJoin</code>, <code>fillRule</code> and <code>transform</code>.</p>
+    <p>Gradients have <code>type: "linear"</code> with <code>x1</code>, <code>y1</code>, <code>x2</code>,
+    <code>y2</code>, or <code>type: "radial"</code> with <code>cx</code>, <code>cy</code>,
+    <code>radius</code>, and <code>stops</code> of <code>{ offset, color }</code>.</p>
+    <p>Adaptive candidates may carry <code>"monochrome"</code> with a third layer for Android 13+ themed
+    icons. Xcode 26 Icon Composer bundles produce
+    <code>{ "composer": { "fill": "#rrggbbaa", "layers": ["path", ...] } }</code>, where
+    <code>fill</code> is the background color or <code>null</code> and <code>layers</code> are
+    bottom-to-top asset images.</p>
+    <p>iOS <code>icons</code> is a ranked list of raster paths, best first, at most 8. All paths are
+    relative to the project root, never host paths.</p>
+  </section>
 
-<h2 id="library">Library</h2>
-<pre><code>namespace app
+  <section id="library">
+    <h2><span class="no">04</span>Library</h2>
+    <p class="sub">Call it from Blood with the same types the CLI prints.</p>
+    <pre><code>namespace app
 
 pub fn example() needs { std.sys.Fs } fails { mobiconkit.Error } {
     let android = mobiconkit.android_icons("android", "debug", .None)?
@@ -164,36 +253,51 @@ pub fn example() needs { std.sys.Fs } fails { mobiconkit.Error } {
     let report = mobiconkit.all_report_json(".", "debug", .None, .None)?
     let _ = (json, ios, report)
 }</code></pre>
-<p>Public functions: <code>AndroidProject.open</code>, <code>AndroidProject.icons</code>,
-<code>android_icons</code>, <code>IosProject.open</code>, <code>IosProject.icons</code>,
-<code>ios_icons</code>, the JSON builders and pure parsers such as
-<code>android_color</code>, <code>resource_ref</code>, <code>manifest_icon_refs</code>,
-<code>adaptive_refs</code>, <code>parse_colors</code>, <code>source_sets</code>,
-<code>catalog_paths</code>, <code>setting_names_pbxproj</code> and
-<code>setting_names_xcconfig</code>.</p>
+    <p>Public functions: <code>AndroidProject.open</code>, <code>AndroidProject.icons</code>,
+    <code>android_icons</code>, <code>IosProject.open</code>, <code>IosProject.icons</code>,
+    <code>ios_icons</code>, the JSON builders, built-artifact helpers such as
+    <code>app_bundle_icons</code>, <code>badging_icons</code> and <code>choose_badging_raster</code>,
+    and pure parsers such as <code>android_color</code>, <code>resource_ref</code>,
+    <code>manifest_icon_refs</code>, <code>adaptive_refs</code>, <code>parse_colors</code>,
+    <code>source_sets</code>, <code>catalog_paths</code>, <code>setting_names_pbxproj</code>,
+    <code>setting_names_xcconfig</code>, <code>parse_plist</code>, <code>plist_icons</code> and
+    <code>parse_composer</code>. <code>Files.open_paths</code> builds a bounded file index from a
+    caller-provided list, such as a git tree.</p>
+  </section>
 
-<h2>What it resolves</h2>
-<ul>
-  <li><strong>Android:</strong> <code>android:icon</code>/<code>roundIcon</code>, variant source sets, density order, colors, adaptive icons, <code>bitmap</code>/<code>inset</code>/<code>shape</code> and vector drawables with gradients and group transforms.</li>
-  <li><strong>iOS:</strong> <code>ASSETCATALOG_COMPILER_APPICON_NAME</code> in pbxproj and xcconfig, Xcode 26 Icon Composer <code>.icon</code> bundles, <code>.appiconset/Contents.json</code> ranking, XML or binary <code>Info.plist</code> with nested <code>CFBundleIcons</code>/alternates and <code>@2x</code>/<code>~</code> variants.</li>
-  <li><strong>Built artifacts:</strong> <code>app</code> reads a built <code>.app</code> bundle's Info.plist and loose icons; <code>apk</code> uses <code>aapt2 dump badging</code> and <code>unzip</code> to extract the highest-density raster.</li>
-</ul>
+  <section id="resolves">
+    <h2><span class="no">05</span>What it resolves</h2>
+    <p class="sub">Project sources and built artifacts, without running your build tools.</p>
+    <ul>
+      <li><strong>Android:</strong> <code>android:icon</code>/<code>roundIcon</code>, variant source sets, density order, colors, adaptive icons with optional <code>monochrome</code> layers, <code>bitmap</code>/<code>inset</code>/<code>shape</code> and vector drawables with gradients and group transforms.</li>
+      <li><strong>iOS:</strong> <code>ASSETCATALOG_COMPILER_APPICON_NAME</code> in pbxproj and xcconfig (including conditional keys), Xcode 26 Icon Composer <code>.icon</code> bundles, <code>.appiconset/Contents.json</code> ranking, XML or binary <code>Info.plist</code> with nested <code>CFBundleIcons</code>/alternates and <code>@2x</code>/<code>~</code> variants.</li>
+      <li><strong>Built artifacts:</strong> <code>app</code> reads a built <code>.app</code> bundle's Info.plist and loose icons; <code>apk</code> uses <code>aapt2 dump badging</code> and <code>unzip</code> to extract the highest-density raster.</li>
+    </ul>
+  </section>
 
-<h2>Limits</h2>
-<ul>
-  <li>Source commands read project files only. <code>app</code> reads binary/XML Info.plist and loose icons, not <code>Assets.car</code>. <code>apk</code> needs <code>aapt2</code> and <code>unzip</code>, and skips adaptive XML entries.</li>
-  <li>Project walks are bounded: 50,000 files, 32 levels, 1 MiB metadata, 8 MiB bitmaps; <code>Files.open_paths</code> accepts a caller-supplied list.</li>
-  <li>Android reads the highest-density XML resource for a name; qualifiers beyond density and source sets are not modeled.</li>
-  <li>Theme attributes and nested vector references are not resolved.</li>
-  <li>iOS does not decode or check bitmap dimensions.</li>
-</ul>
+  <section id="limits">
+    <h2><span class="no">06</span>Limits</h2>
+    <p class="sub">What it does not do, so you can plan around it.</p>
+    <ul>
+      <li>Source commands read project files only. <code>app</code> reads binary/XML Info.plist and loose icons, not <code>Assets.car</code>. <code>apk</code> needs <code>aapt2</code> and <code>unzip</code>, and skips adaptive XML entries.</li>
+      <li>Project walks are bounded: 50,000 files, 32 levels, 1 MiB metadata, 8 MiB bitmaps; <code>Files.open_paths</code> accepts a caller-supplied list and symlinks are skipped.</li>
+      <li>Android reads the highest-density XML resource for a name; qualifiers beyond density and source sets are not modeled.</li>
+      <li>Theme attributes and nested vector references are not resolved.</li>
+      <li>iOS does not decode or check bitmap dimensions.</li>
+    </ul>
 
-<p class="note">Blood is an early pre-alpha language and breaks compatibility between releases. Pin the
-toolchain and check the package before depending on it.</p>
+    <div class="note">
+      <p><b>Built with Blood.</b> Blood is an early pre-alpha language and breaks compatibility between
+      releases. Pin the toolchain and check the package before depending on it.</p>
+    </div>
+  </section>
 
-<footer>
-  MIT licensed. <a href="https://github.com/candiun/mobiconkit">candiun/mobiconkit</a> on GitHub.
-</footer>
-</main>
+  <footer>
+    <p class="sig">Know the icon before the build.</p>
+    <p>mobiconkit is MIT licensed. Source on <a href="https://github.com/candiun/mobiconkit">GitHub</a>.
+    Part of the <a href="https://blood-lang.org">Blood</a> ecosystem. Subdomain courtesy of
+    <a href="https://bloodpkgs.org">bloodpkgs.org</a>.</p>
+  </footer>
+</div>
 </body>
 </html>
